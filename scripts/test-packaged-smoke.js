@@ -180,6 +180,12 @@ async function run() {
     assert.equal(hostState.title, '主持台｜靈修班主持助手', 'Packaged host console title is incorrect');
     assert.equal(hostState.setupVisible, true, 'Fresh packaged host console should show device pairing');
     assert.equal(hostState.hasPrivateLists, true, 'Packaged host console is missing candidate lists');
+    assert.equal(await evaluate(page, `!document.getElementById('updateBanner') && !window.api.downloadAppUpdate && !window.api.quitAndInstall`), true);
+    assert.equal(await evaluate(hostPage, `(async () => {
+      const update = await window.hostApi.appUpdate('state');
+      return update.current && update.current === document.getElementById('updateVersion').textContent.split(' ').pop()
+        && document.getElementById('setupView').contains(document.getElementById('appUpdate'));
+    })()`), true, 'Unpaired hosts must receive update state even when opened after launch');
     const countdown = await evaluate(hostPage, `({
       hidden: document.getElementById('hostWorshipCountdown').classList.contains('hidden'),
       text: document.getElementById('hostWorshipRemaining').textContent,

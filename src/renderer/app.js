@@ -3961,7 +3961,7 @@ function openSettings(tab) {
   $('settingsPanel').classList.remove('hidden');
   $('settingsBackdrop').classList.remove('hidden');
   $('toolbar').classList.add('show');
-  for (const id of ['canvas', 'toolbar', 'updateBanner']) $(id).inert = true;
+  for (const id of ['canvas', 'toolbar']) $(id).inert = true;
   $('settingsPanel').querySelector('[aria-selected="true"]').focus({ preventScroll: true });
   prefillManualWorshipTitle().catch((error) => console.warn('無法讀取敬拜歌名：', error));
 }
@@ -3972,7 +3972,7 @@ function closeSettings() {
   settingsPointerStartedOutside = false;
   $('settingsPanel').classList.add('hidden');
   $('settingsBackdrop').classList.add('hidden');
-  for (const id of ['canvas', 'toolbar', 'updateBanner']) $(id).inert = false;
+  for (const id of ['canvas', 'toolbar']) $(id).inert = false;
   settingsOpener?.focus({ preventScroll: true });
   settingsOpener = null;
   if ($('settingsSaveHint').classList.contains('has-error')) toast('無效的敬拜時間未儲存，沿用上次有效設定。', 3500);
@@ -4013,152 +4013,6 @@ function setupYtDlpStatus() {
       finally { $('btnYtDlpCheck').disabled = false; $('btnYtDlpUpdate').disabled = false; }
     });
   }
-}
-
-// ---------- App 自動更新 ----------
-function setupAppUpdater() {
-  const appVerEl = $('appVer');
-  const updateButton = $('btnAppUpdate');
-  const updateMessage = $('appUpdateMsg');
-  const updateProgress = $('appUpdateProgress');
-  const updatePercent = $('appUpdatePct');
-  const installButton = $('btnAppInstall');
-  const banner = $('updateBanner');
-  const bannerText = $('updateBannerText');
-  const bannerDownload = $('btnUpdateDownload');
-  const bannerDismiss = $('btnUpdateDismiss');
-
-  const isMac = window.api.platform === 'darwin';
-  let phase = 'idle';
-  let restartAfterDownload = false;
-  let newVersion = '';
-
-  function setPhase(next) {
-    phase = next;
-    const ready = next === 'ready' || next === 'installing';
-    updateButton.disabled = next !== 'idle';
-    bannerDownload.disabled = next !== 'idle' && next !== 'ready';
-    installButton.disabled = next !== 'ready';
-    installButton.classList.toggle('hidden', !ready);
-    bannerDownload.textContent = ready ? installButton.textContent : (isMac ? '更新並重啟' : '下載更新');
-    updateProgress.classList.toggle('hidden', next !== 'downloading');
-  }
-
-  function showStatus(message) {
-    updateMessage.textContent = message;
-    bannerText.textContent = message;
-  }
-
-  function showUnavailable(pending = false) {
-    if (phase === 'ready' || phase === 'installing') return;
-    showStatus(pending ? 'Mac 版安裝檔尚未就緒，請稍後再檢查' : '目前已是最新版本');
-    banner.classList.add('hidden');
-  }
-
-  function showDownloaded(version) {
-    if (phase === 'ready' || phase === 'installing') return;
-    setPhase('ready');
-    showStatus(version ? '版本 ' + version + ' 已下載完成' : '更新已下載完成');
-    if (restartAfterDownload && flowStep === 'cover') return;
-    if (flowStep === 'cover') toast('更新已下載完成，可以重新啟動安裝', 5000);
-    else banner.classList.remove('hidden');
-  }
-
-  async function openManualUpdate(result) {
-    if (!result.url) throw new Error(result.error || '請到下載頁手動更新');
-    const opened = await window.api.openExternal(result.url);
-    if (opened && !opened.ok) throw new Error(opened.error || '無法開啟下載頁');
-    showStatus('請將 App 拖到「應用程式」後再開啟，即可使用內建更新。');
-  }
-
-  async function startUpdate(checkFirst) {
-    if (phase !== 'idle') return;
-    setPhase('checking');
-    let version = newVersion;
-    try {
-      if (checkFirst) {
-        updateMessage.textContent = '檢查中…';
-        const result = await window.api.checkAppUpdate();
-        if (!result || !result.ok) throw new Error((result && result.error) || '檢查失敗');
-        if (!result.available) { showUnavailable(result.pending); return; }
-        if (result.manual) { await openManualUpdate(result); return; }
-        version = result.version;
-      }
-      restartAfterDownload = isMac && !checkFirst;
-      if (updatePercent.parentElement) updatePercent.parentElement.style.setProperty('--download', '0%');
-
-      setPhase('downloading');
-      updatePercent.textContent = '0';
-      showStatus('正在下載更新…');
-      const result = await window.api.downloadAppUpdate();
-      if (result && (result.noUpdate || result.available === false)) { showUnavailable(result.pending); return; }
-      if (!result || !result.ok) throw new Error((result && result.error) || '下載失敗');
-      if (result.manual) { await openManualUpdate(result); return; }
-      showDownloaded(version);
-      if (restartAfterDownload && flowStep === 'cover') await installDownloaded();
-    } catch (error) {
-      showStatus('更新失敗：' + error.message);
-    } finally {
-      restartAfterDownload = false;
-      if (phase === 'checking' || phase === 'downloading') setPhase('idle');
-    }
-  }
-
-  function showInstallError(message) {
-    setPhase('ready');
-    showStatus('無法啟動更新安裝：' + message);
-  }
-
-  async function installDownloaded() {
-    if (phase !== 'ready' || flowStep !== 'cover') return;
-    setPhase('installing');
-    showStatus('正在重新啟動以安裝更新…');
-    try {
-      const result = await window.api.quitAndInstall();
-      if (!result || !result.ok) showInstallError((result && result.error) || '未知錯誤');
-    } catch (error) {
-      showInstallError(error.message);
-    }
-  }
-
-  setPhase('idle');
-  window.api.appVersion().then((v) => { appVerEl.textContent = v || '--'; })
-    .catch(() => { appVerEl.textContent = '--'; });
-  updateButton.addEventListener('click', () => startUpdate(true));
-  installButton.addEventListener('click', installDownloaded);
-  bannerDownload.addEventListener('click', () => phase === 'ready' ? installDownloaded() : startUpdate(false));
-  bannerDismiss.addEventListener('click', () => {
-    restartAfterDownload = false;
-    if (newVersion) {
-      cfg.skippedVersion = newVersion;
-      window.api.setConfig(cfg);
-    }
-    banner.classList.add('hidden');
-  });
-
-  window.api.onNewVersion(({ version }) => {
-    if (version && version === cfg.skippedVersion) return;
-    newVersion = version || '';
-    if (phase === 'idle') bannerText.textContent = '新版本 v' + version + ' 可下載';
-    banner.classList.remove('hidden');
-  });
-  window.api.onUpdateAvailable(({ version }) => {
-    if (phase !== 'idle') return;
-    if (flowStep === 'cover') toast('發現新版本 ' + version, 4000);
-    updateMessage.textContent = '發現新版本 ' + version;
-  });
-  window.api.onUpdateProgress(({ percent }) => {
-    if (phase !== 'downloading') return;
-    updatePercent.textContent = Math.min(100, Math.max(0, Math.round(percent || 0)));
-    updatePercent.parentElement?.style.setProperty('--download', updatePercent.textContent + '%');
-    bannerText.textContent = '下載更新中 ' + updatePercent.textContent + '%';
-  });
-  window.api.onUpdateDownloaded(({ version }) => showDownloaded(version));
-  window.api.onUpdateError(({ error }) => {
-    if (phase === 'installing') showInstallError(error);
-    else if (phase !== 'ready') showStatus('更新錯誤：' + error);
-  });
-  window.api.onUpdateNone(() => showUnavailable());
 }
 
 // ---------- 媒體快取 ----------
@@ -4300,7 +4154,7 @@ async function init() {
   setupWindowsCoverWindowDrag();
   setupWorshipControls();
   setupWorshipRangeEditing();
-  setupAppUpdater();
+  window.api.appVersion().then(version => { $('appVer').textContent = version || '—'; }).catch(() => {});
   setupYtDlpStatus();
   setupCache();
 

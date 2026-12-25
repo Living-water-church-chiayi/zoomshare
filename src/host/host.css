@@ -200,3 +200,54 @@ footer > button { border: 1px solid var(--line); background: #fff; color: var(--
 html { scroll-padding-top: 190px; }
 button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .host-tools button, .stage-reader button, .replace-reader { touch-action: manipulation; }
+
+/* The reminder travels with the private clock, never with the projected slide. */
+.app-update, .update-tools {
+  font-size: max(13px, calc(14px * var(--host-display-scale)));
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.app-update { margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--line); }
+.setup-view > .app-update { margin: 0 0 20px; padding: 0 0 16px; border: 0; border-bottom: 1px solid var(--line); }
+.update-heading, .update-actions:not([hidden]), .update-tools:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.update-heading { color: var(--primary); }
+.update-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.update-heading svg { flex: none; }
+#updatePercent { margin-left: auto; }
+#updateDetail { margin: 5px 0 0; }
+.app-update[data-phase="error"] .update-heading { color: var(--red); }
+#updateMeter:not([hidden]) { display: block; width: 100%; margin: 7px 0 4px; height: 5px; appearance: none; }
+#updateMeter::-webkit-progress-bar { background: var(--primary-soft); border-radius: 3px; }
+#updateMeter::-webkit-progress-value { background: var(--primary); border-radius: 3px; }
+.update-actions { margin-top: 8px; }
+.update-actions button, .update-tools button {
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+.update-actions button { flex: 1 1 auto; }
+#deferUpdate, #checkUpdate { border: 1px solid #d9c7d5; color: #684461; background: var(--paper); }
+#installUpdate:hover { background: #593a52; }
+#deferUpdate:hover, #checkUpdate:hover:enabled { background: var(--primary-soft); }
+.update-tools {
+  padding: 0 calc(20px * var(--host-display-scale)) 18px;
+  color: var(--muted);
+  justify-content: space-between;
+}
+#updateFeedback:not(:empty) { flex-basis: 100%; }
+#updateFeedback:empty { display: none; }
+#checkUpdate:disabled { cursor: default; opacity: .7; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-update:not([hidden]) { animation: update-in 180ms ease-out; }
+  .update-actions button, #checkUpdate { transition: transform 120ms ease-out; }
+  .update-actions button:active, #checkUpdate:active:enabled { transform: translateY(1px); }
+}
+@keyframes update-in { from { opacity: 0; transform: translateY(-4px); } }

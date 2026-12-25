@@ -26,18 +26,8 @@ contextBridge.exposeInMainWorld('api', {
   ytDlpVersion: () => ipcRenderer.invoke('ytdlp:version'),
   ytDlpStatus: (check = false) => ipcRenderer.invoke('ytdlp:status', check),
 
-  // App 自動更新
+  // 投影視窗只讀取版本，更新操作由主持台負責。
   appVersion: () => ipcRenderer.invoke('app:version'),
-  checkAppUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
-  downloadAppUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
-  quitAndInstall: () => ipcRenderer.invoke('app:quitAndInstall'),
-  onUpdateAvailable: (cb) => ipcRenderer.on('update:available', (_e, d) => cb(d)),
-  onNewVersion: (cb) => ipcRenderer.on('app:new-version', (_e, d) => cb(d)),
-  onUpdateNone: (cb) => ipcRenderer.on('update:none', (_e, d) => cb(d)),
-  onUpdateError: (cb) => ipcRenderer.on('update:error', (_e, d) => cb(d)),
-  onUpdateProgress: (cb) => ipcRenderer.on('update:progress', (_e, d) => cb(d)),
-  onUpdateDownloaded: (cb) => ipcRenderer.on('update:downloaded', (_e, d) => cb(d)),
-
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   openHostConsole: () => ipcRenderer.invoke('host:open'),
   onHostReadingArrow: (callback) => {

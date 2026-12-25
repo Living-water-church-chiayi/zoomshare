@@ -10,11 +10,6 @@
   <script src="../window-title.js" defer></script>
 </head>
 <body data-window-role="projection">
-  <div id="updateBanner" class="update-banner hidden">
-    <span id="updateBannerText">有新版可以使用</span>
-    <button id="btnUpdateDownload" class="ub-btn">立即更新</button>
-    <button id="btnUpdateDismiss" class="ub-skip">稍後提醒</button>
-  </div>
 
   <div id="canvas" class="canvas">
     <div id="bgBlur" class="bg-blur"></div>
@@ -280,15 +275,12 @@
           </div>
         </details>
         <fieldset>
-          <legend>軟體更新</legend>
+          <legend>軟體資訊</legend>
           <p class="hint">目前版本：<span id="appVer">--</span></p>
-          <button id="btnAppUpdate" class="full-btn secondary-btn">檢查軟體更新</button>
-          <div id="appUpdateProgress" class="hint hidden">下載中 <span id="appUpdatePct">0</span>%</div>
-          <button id="btnAppInstall" class="full-btn hidden" style="margin-top:8px;background:#2e9e5b;">重新啟動並安裝</button>
-          <p id="appUpdateMsg" role="status" class="hint"></p>
+          <p class="field-note">請到主持台底部檢查軟體更新。</p>
           <div class="settings-divider"></div>
           <h3 class="update-tool-title">下載工具 yt-dlp</h3>
-          <p class="field-note">自動更新已啟用，每次啟動會在背景更新。</p>
+          <p class="field-note">每次啟動時，下載工具會在背景自動更新。</p>
           <p id="ytDlpVersion" class="hint">版本讀取中…</p>
           <p id="ytDlpStatus" class="hint" role="status">尚未確認最新版本</p>
           <details class="yt-dlp-manual settings-disclosure">

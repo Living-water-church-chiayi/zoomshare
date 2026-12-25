@@ -4,6 +4,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('hostApi', {
   platform: process.platform,
+  appUpdate: (action, revision) => ipcRenderer.invoke('host:app-update', action, revision),
+  onUpdateState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('host:update-state', listener);
+    return () => ipcRenderer.removeListener('host:update-state', listener);
+  },
   stage: () => ipcRenderer.invoke('stage:current'),
   onStage: (fn) => ipcRenderer.on('stage:state', (_event, stage) => fn(stage)),
   stageAction: (action) => ipcRenderer.send('stage:action', action),

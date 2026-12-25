@@ -244,144 +244,159 @@ test('checks for a desktop update before one deduplicated download', async () =>
   });
 });
 
-test('only announces a Mac update with a complete manifest and matching universal ZIP', async () => {
+test('checks both platforms for the correct uploaded manifest and installer before announcing', async () => {
   const release = { tag_name: 'v1.1.0', assets: [] };
-  const sent = [];
-  const platform = { platform: 'darwin' };
+  const platform = { platform: 'darwin', execPath: '/Applications/Example.app' };
   const releasesPage = 'https://github.com/Living-water-church-chiayi/zoomshare/releases';
-  const { checkLatestVersion, fetchLatestReleaseInfo } = loadFunctions(mainSource, [
-    'versionParts', 'isNewerVersion', 'fetchLatestReleaseInfo', 'checkLatestVersion'
+  const { fetchLatestReleaseInfo } = loadFunctions(mainSource, [
+    'versionParts', 'isNewerVersion', 'fetchLatestReleaseInfo', 'macNeedsInstallation'
   ], {
     process: platform, app: { getVersion: () => '1.0.0' }, RELEASES_API: 'unused', RELEASES_PAGE: releasesPage,
-    httpGetJson: async () => release, sendUpdate: (event, data) => sent.push([event, data.url])
+    httpGetJson: async () => release
   });
+  const asset = name => ({ name, state: 'uploaded', size: 42 });
   release.assets = [
-    { name: 'class-host-assistant-setup-1.1.0.exe', state: 'uploaded', size: 42 },
-    { name: 'Class-Host-Assistant-1.1.0-universal.dmg.blockmap', state: 'uploaded', size: 42 },
+    asset('class-host-assistant-setup-1.1.0.exe'),
+    asset('Class-Host-Assistant-1.1.0-universal.dmg.blockmap'),
     { name: 'Class-Host-Assistant-1.1.0-universal.dmg', state: 'starter', size: 42 },
-    { name: 'Class-Host-Assistant-1.1.0-universal.zip', state: 'uploaded', size: 0 },
-    { name: 'Lingxiu-Cover-1.0.0-universal.dmg', state: 'uploaded', size: 42 }
+    { name: 'Class-Host-Assistant-1.1.0-universal.zip', state: 'uploaded', size: 0 }
   ];
-  await checkLatestVersion();
-  assert.equal(sent.length, 0);
   assert.deepEqual(plain(await fetchLatestReleaseInfo()), { version: '1.1.0', available: false, pending: true, url: '' });
   platform.platform = 'win32';
+  assert.equal((await fetchLatestReleaseInfo()).available, false);
+  release.assets.push(asset('latest.yml'));
   assert.equal((await fetchLatestReleaseInfo()).available, true);
   platform.platform = 'darwin';
-  const asset = name => ({ name, state: 'uploaded', size: 42 });
   release.assets = [asset('Class-Host-Assistant-1.1.0-universal.zip')];
-  await checkLatestVersion();
-  assert.equal(sent.length, 0);
+  assert.equal((await fetchLatestReleaseInfo()).available, false);
   release.assets.push(asset('latest-mac.yml'));
-  await checkLatestVersion();
-  assert.deepEqual(sent.pop(), ['app:new-version', releasesPage + '/tag/v1.1.0']);
+  assert.equal((await fetchLatestReleaseInfo()).available, true);
+  platform.execPath = '/Volumes/Install/Example.app';
+  assert.equal((await fetchLatestReleaseInfo()).available, false);
+  release.assets.push(asset('Class-Host-Assistant-1.1.0-universal.dmg'));
+  assert.equal((await fetchLatestReleaseInfo()).url, releasesPage + '/tag/v1.1.0');
 });
 
-function mountUpdateControls(api) {
-  const events = new (require('node:events').EventEmitter)();
-  for (const event of ['NewVersion', 'UpdateAvailable', 'UpdateProgress', 'UpdateDownloaded', 'UpdateError', 'UpdateNone']) {
-    api['on' + event] = (callback) => events.on(event, callback);
-  }
-  const elements = {};
-  function element(id) {
-    if (!elements[id]) {
-      const classes = new Set();
-      elements[id] = {
-        textContent: id === 'btnAppInstall' ? '重新啟動並安裝' : '',
-        classList: {
-          add: (name) => classes.add(name),
-          remove: (name) => classes.delete(name),
-          contains: (name) => classes.has(name),
-          toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)
-        },
-        addEventListener(event, callback) { this[event] = callback; }
-      };
-    }
-    return elements[id];
-  }
-  const { setupAppUpdater } = loadFunctions(rendererSource, ['setupAppUpdater'], {
-    window: { api: { appVersion: async () => '1.0.0', ...api } },
-    $: element, cfg: {}, toast() {}, setTimeout: (callback) => callback()
+function hostUpdates(options = {}) {
+  const { createAppUpdates } = require('../src/app-updates');
+  const calls = [];
+  const states = [];
+  const updates = createAppUpdates({
+    enabled: true, current: '1.0.0', manual: false,
+    lookup: async () => ({ available: true, version: '1.1.0', url: 'https://example.com/update' }),
+    download: async () => { calls.push('download'); return { ok: true }; },
+    flush: async () => { calls.push('save'); },
+    install: () => { calls.push('install'); return { ok: true }; },
+    notify: next => states.push(next),
+    ...options
   });
-  setupAppUpdater();
-  events.emit('NewVersion', { version: '1.1.0', url: 'https://example.com/download' });
-  return { events, elements };
+  const click = (action = 'update') => updates.command(action, updates.snapshot().revision);
+  return { updates, calls, states, click };
 }
 
-test('both Windows update controls wait for a separate restart click and allow an installation retry', async () => {
-  for (const fromBanner of [true, false]) {
-    let finishDownload;
-    let installCalls = 0;
-    const { events, elements } = mountUpdateControls({
-      platform: 'win32',
-      checkAppUpdate: async () => ({ ok: true, available: true, version: '1.1.0' }),
-      downloadAppUpdate: () => new Promise((resolve) => { finishDownload = resolve; }),
-      quitAndInstall: async () => { installCalls++; return { ok: true }; },
-      setConfig() {}
+test('one host click downloads, waits for saves, and restarts once on Windows and Mac', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const installs = [];
+    const { requestUpdateInstallation } = loadFunctions(mainSource, ['requestUpdateInstallation'], {
+      process: { platform }, autoUpdater: { quitAndInstall: (...args) => installs.push(args) },
+      updateInstallRequested: false
     });
-    const { btnAppUpdate, btnAppInstall, btnUpdateDownload, btnUpdateDismiss, updateBanner } = elements;
-    const download = (fromBanner ? btnUpdateDownload : btnAppUpdate).click();
-    await new Promise(setImmediate);
-    assert.equal(btnUpdateDownload.disabled, true);
-    if (fromBanner) btnUpdateDismiss.click();
-    events.emit('UpdateDownloaded', { version: '1.1.0' });
-    finishDownload({ ok: true });
+    const { updates, calls, click } = hostUpdates({ install: requestUpdateInstallation });
+    await updates.start();
+    assert.equal(updates.snapshot().phase, 'available');
+    assert.deepEqual(calls, []);
+    const first = click();
+    await click();
+    await first;
+    assert.deepEqual(calls, ['download', 'save']);
+    assert.deepEqual(installs, [platform === 'darwin' ? [] : [true, true]]);
+    assert.equal(updates.snapshot().phase, 'installing');
+  }
+});
+
+test('a late host sees the update and deferring uses a real meeting boundary', async () => {
+  const { updates, click, calls } = hostUpdates();
+  await updates.start();
+  const original = updates.snapshot();
+  await click('later');
+  updates.hostClosed();
+  assert.equal(updates.snapshot().deferred, true);
+  updates.setLive(false);
+  assert.equal(updates.snapshot().deferred, true);
+  updates.setLive(true);
+  await click();
+  await click('check');
+  updates.setLive(false);
+  assert.equal(updates.snapshot().deferred, false);
+  assert.equal(updates.snapshot().afterMeeting, true);
+  await updates.command('update', original.revision);
+  assert.deepEqual(calls, []);
+  await click('later');
+  assert.equal(updates.snapshot().deferred, true);
+  updates.setLive(true);
+  updates.setLive(false);
+  assert.equal(updates.snapshot().deferred, true);
+  await click('check');
+  assert.equal(updates.snapshot().deferred, false);
+  assert.equal(updates.snapshot().phase, 'available');
+});
+
+test('presentation or closing the host during download cancels restart, not the downloaded file', async () => {
+  for (const scenario of ['presentation', 'back-on-cover', 'close']) {
+    let resolve;
+    const { updates, click, calls } = hostUpdates({
+      download: () => new Promise(finish => { resolve = finish; })
+    });
+    await updates.start();
+    const download = click();
+    updates.progress(21.5);
+    assert.equal(updates.snapshot().percent, 22);
+    if (scenario === 'close') updates.hostClosed();
+    else updates.setLive(true);
+    if (scenario === 'back-on-cover') updates.setLive(false);
+    resolve({ok: true});
     await download;
-    events.emit('UpdateDownloaded', { version: '1.1.0' });
-    events.emit('UpdateNone');
-    assert.equal(installCalls, 0);
-    assert.equal(updateBanner.classList.contains('hidden'), fromBanner);
-    assert.equal(btnUpdateDownload.textContent, '重新啟動並安裝');
-    assert.equal(btnAppInstall.classList.contains('hidden'), false);
-    const install = (fromBanner ? btnAppInstall : btnUpdateDownload).click();
-    await btnAppInstall.click();
-    await install;
-    assert.equal(installCalls, 1);
-    events.emit('UpdateError', { error: '安裝程式尚未就緒' });
-    assert.equal(btnAppInstall.disabled, false);
-    assert.equal(btnUpdateDownload.disabled, false);
-    await btnAppInstall.click();
-    assert.equal(installCalls, 2);
+    assert.equal(updates.snapshot().phase, 'ready');
+    assert.deepEqual(calls, ['save']);
+    updates.setLive(false);
+    await click();
+    assert.deepEqual(calls, ['save', 'save', 'install']);
   }
 });
 
-test('Mac banner installs once on explicit click, settings download waits for restart', async () => {
-  for (const fromBanner of [true, false]) {
-    let installs = 0;
-    const { elements, events } = mountUpdateControls({
-      platform: 'darwin',
-      checkAppUpdate: async () => ({ ok: true, available: true, version: '1.1.0' }),
-      downloadAppUpdate: async () => { events.emit('UpdateDownloaded', { version:'1.1.0' }); return {ok:true}; },
-      quitAndInstall: async () => { installs++; return {ok:true}; }
-    });
-    assert.equal(elements.btnUpdateDownload.textContent, '更新並重啟');
-    assert.equal(installs, 0);
-    await (fromBanner ? elements.btnUpdateDownload : elements.btnAppUpdate).click();
-    assert.equal(installs, Number(fromBanner));
-    await elements.btnAppInstall.click();
-    assert.equal(installs, 1);
-  }
+test('a projection started while saving must also block the restart', async () => {
+  let saved;
+  const { updates, click, calls } = hostUpdates({ flush: () => new Promise(finish => { saved = finish; }) });
+  await updates.start();
+  const action = click();
+  await Promise.resolve();
+  updates.setLive(true);
+  saved();
+  await action;
+  assert.equal(updates.snapshot().phase, 'ready');
+  assert.deepEqual(calls, ['download']);
 });
 
-test('translocated macOS app can still offer manual installation', async () => {
-  const urls = [];
-  const url = 'https://example.com/download';
-  let pending = true;
-  const { elements } = mountUpdateControls({
-    platform: 'darwin',
-    downloadAppUpdate: async () => ({ ok:true, available:true, manual:true, url }),
-    checkAppUpdate: async () => ({ ok: true, manual: true, available: !pending, pending, url }),
-    openExternal: async (target) => { urls.push(target); return { ok: true }; }
-  });
-  await elements.btnUpdateDownload.click();
-  await elements.btnAppUpdate.click();
-  assert.deepEqual(urls, [url]);
-  assert.match(elements.appUpdateMsg.textContent, /稍後再檢查/);
-  assert.equal(elements.btnAppUpdate.disabled, false);
-  pending = false;
-  await elements.btnAppUpdate.click();
-  assert.deepEqual(urls, [url, url]);
-  assert.equal(elements.btnAppInstall.classList.contains('hidden'), true);
+test('a failed installation is retryable without a background restart', async () => {
+  let tries = 0;
+  const { updates, click } = hostUpdates({ install: () => ({ ok: ++tries > 1 }) });
+  await updates.start();
+  await click();
+  assert.equal(updates.snapshot().phase, 'error');
+  await click();
+  assert.equal(updates.snapshot().phase, 'installing');
+  updates.installationFailed();
+  assert.equal(updates.snapshot().phase, 'error');
+  assert.equal(tries, 2);
+});
+
+test('read-only Mac locations use the approved release link and never call the installer', async () => {
+  const opened = [];
+  const { updates, click, calls } = hostUpdates({ manual: true, openRelease: url => opened.push(url) });
+  await updates.start();
+  await click();
+  assert.deepEqual(opened, ['https://example.com/update']);
+  assert.deepEqual(calls, []);
 });
 
 test('reports background image save failures instead of leaking rejected promises', async () => {

@@ -29,6 +29,7 @@ const sourceFiles = [
   'scripts/test-runtime.js',
   'native/macos/main.swift',
   'src/main.js',
+  'src/app-updates.js',
   'src/preload.js',
   'src/presence.js',
   'src/presence-shared.js',
@@ -37,6 +38,7 @@ const sourceFiles = [
   'src/window-title.js',
   'src/host/host-preload.js',
   'src/host/host.js',
+  'src/host/updates.js',
   'src/host/index.html',
   'src/host/host.css',
   'src/renderer/app.js',
@@ -101,7 +103,9 @@ assert.match(
 assert.match(main, /autoUpdater\.autoInstallOnAppQuit\s*=\s*false;/, 'Windows updater must not relaunch a downloaded installer on every later app quit');
 assert.match(main, /updater\.quitAndInstall\(true,\s*true\);/, 'Windows updates must install silently and relaunch the updated app');
 assert.match(main, /checkForUpdates\(\)[\s\S]*?isUpdateAvailable[\s\S]*?downloadUpdate\(\)/, 'Windows update downloads must be preceded by an update check');
-assert.doesNotMatch(renderer, /setTimeout\(\(\) => window\.api\.quitAndInstall/, 'download completion must wait for the user to request installation');
+assert.doesNotMatch(renderer + read('src/preload.js') + read('src/renderer/index.html'), /updateBanner|app:new-version|onUpdateAvailable|app:downloadUpdate|app:quitAndInstall|host:app-update/, 'projection must not handle app update prompts or installations');
+assert.match(main, /hostWindow\.webContents\.send\('host:update-state'/);
+assert.match(main, /!isTrustedIpcSender\(event\) \|\| event.sender !== hostWindow\?\.webContents/);
 assert.match(renderer, /if \(p\) await useImagePath\(p\);/g, 'image picker and drag/drop must await background save errors');
 assert.match(renderer, /seekFinishPromise[\s\S]*?seekFinishValue === requestedValue/, 'duplicate range change and pointer events must not commit the same worship seek twice');
 assert.match(
@@ -182,7 +186,7 @@ assert.match(nativeControllerSource, /requestId[\s\S]*?settlePending/, 'native a
 assert.match(main, /const sent = await nativeMacAudio\.send\(command\);/, 'native audio playback intent must update only after the helper accepts a command');
 const cleanCacheSource = section(main, 'async function cleanCache', '// ---------- 設定');
 assert.match(cleanCacheSource, /inflight\.has\(key\)/, 'cache cleanup must skip active downloads');
-assert.match(main, /const available = !!\(r && r\.isUpdateAvailable\)/, 'updater must honor electron-updater eligibility');
+assert.match(main, /if \(!check \|\| !check\.isUpdateAvailable\)/, 'updater must honor electron-updater eligibility');
 assert.match(renderer, /let scriptureRequestToken = 0;/, 'scripture requests need stale-response protection');
 assert.match(renderer, /let worshipRequestToken = 0;/, 'worship requests need stale-response protection');
 console.log('OK async race guards');

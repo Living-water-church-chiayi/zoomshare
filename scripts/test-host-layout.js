@@ -74,6 +74,18 @@ async function run() {
       sandbox: true
     }
   });
+  let finishUpdate;
+  let installs = 0;
+  const updates = require('../src/app-updates').createAppUpdates({
+    current: '1.0.55', enabled: true, manual: false,
+    lookup: async () => ({ version: '1.0.56', available: true }),
+    download: () => new Promise(resolve => { finishUpdate = resolve; }),
+    flush: async () => {},
+    install: () => { installs++; return { ok:true }; },
+    notify: value => window.webContents.send('host:update-state', value)
+  });
+  ipcMain.handle('host:app-update', (_, action, revision) =>
+    action === 'state' ? updates.snapshot() : updates.command(action, revision));
   await window.loadFile(path.join(projectRoot, 'src', 'host', 'index.html'));
   await new Promise((resolve) => setTimeout(resolve, 200));
 
@@ -420,7 +432,7 @@ async function run() {
   }
 
   const outputPath = process.env.HOST_PREVIEW_OUTPUT;
-  if (outputPath) {
+  if (outputPath && process.env.HOST_PREVIEW_SECTION !== 'update') {
     if (process.env.HOST_PREVIEW_SECTION === 'stage') {
       window.webContents.send('stage:state', stage);
       await new Promise(resolve => setTimeout(resolve, 200));
@@ -438,6 +450,65 @@ async function run() {
     const image = await window.webContents.capturePage();
     fs.writeFileSync(path.resolve(outputPath), image.toPNG());
   }
+  // Feed the real private preload and controller. No network or installer is used.
+  const evaluateUpdate = expression => window.webContents.executeJavaScript(expression);
+  async function waitForUpdate(condition) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await evaluateUpdate(condition)) return;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.fail('Host update condition failed: ' + condition);
+  }
+  await updates.start();
+  await waitForUpdate("!$('appUpdate').hidden");
+  assert.equal(await evaluateUpdate("$('installUpdate').textContent"), '更新並重啟');
+  assert.equal(await evaluateUpdate("$('deferUpdate').textContent"), '聚會後提醒');
+  assert.equal(await evaluateUpdate("$('appUpdate').closest('.host-clock-bar') !== null"), true);
+  const preview = async (name) => {
+    if (process.env.HOST_PREVIEW_SECTION !== 'update' || !process.env.HOST_PREVIEW_OUTPUT) return;
+    await new Promise(resolve => setTimeout(resolve, 270));
+    const image = await window.webContents.capturePage();
+    fs.writeFileSync(path.resolve(process.env.HOST_PREVIEW_OUTPUT + '-' + name + '.png'), image.toPNG());
+  };
+  await evaluateUpdate("window.scrollTo(0,0)");
+  window.setContentSize(460, 760);
+  await waitForUpdate('innerWidth === 460');
+  await preview('available');
+  window.setContentSize(340, 460);
+  await waitForUpdate('innerWidth === 340');
+  await evaluateUpdate("$('hostSize').value='1.24'; updateHostDisplayScale()");
+  assert.equal(await evaluateUpdate("document.body.scrollWidth <= innerWidth && $('deferUpdate').getBoundingClientRect().right <= innerWidth"),true);
+  await preview('compact');
+  await evaluateUpdate("$('deferUpdate').focus()");
+  window.webContents.sendInputEvent({type:'keyDown', keyCode:'Return'});
+  window.webContents.sendInputEvent({type:'char', keyCode:'\r'});
+  window.webContents.sendInputEvent({type:'keyUp', keyCode:'Return'});
+  await waitForUpdate("$('appUpdate').hidden && $('checkUpdate').textContent==='查看更新'");
+  updates.setLive(true);
+  await waitForUpdate("$('updateTools').hidden");
+  updates.setLive(false);
+  await waitForUpdate("!$('appUpdate').hidden && $('deferUpdate').textContent==='下次開啟提醒'");
+  await evaluateUpdate("$('installUpdate').click(); $('installUpdate').click()");
+  await waitForUpdate("$('appUpdate').dataset.phase === 'downloading'");
+  updates.progress(42);
+  await waitForUpdate("!$('updateMeter').hidden && $('updateMeter').value === 42");
+  await preview('progress');
+  updates.setLive(true);
+  finishUpdate({ok:true});
+  await waitForUpdate("$('appUpdate').hidden");
+  assert.equal(installs,0);
+  updates.setLive(false);
+  await waitForUpdate("$('updateHeadline').textContent.includes('下載完成')");
+  assert.equal(await evaluateUpdate("$('installUpdate').textContent"), '更新並重啟');
+  await evaluateUpdate("$('installUpdate').click()");
+  await waitForUpdate("$('appUpdate').dataset.phase === 'installing'");
+  assert.equal(installs,1);
+  updates.installationFailed();
+  await waitForUpdate("$('appUpdate').dataset.phase === 'error'");
+  await preview('retry');
+  assert.equal(await evaluateUpdate("document.body.scrollWidth <= innerWidth"),true);
+  await evaluateUpdate("renderState({ ...currentState, configured:false })");
+  assert.equal(await evaluateUpdate("$('setupView').contains($('appUpdate')) && $('appUpdate').offsetHeight>0"),true);
   window.destroy();
   console.log('Host console layout test passed');
 }

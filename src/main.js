@@ -13,6 +13,7 @@ const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const execFileP = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
+const { createAppUpdates } = require('./app-updates');
 const { PresenceManager } = require('./presence');
 const { createReader, dailyBread } = require('./devotional');
 const { manualReader } = require('./prayer-manual');
@@ -103,7 +104,6 @@ const DEFAULT_CONFIG = {
   // 開機自動依日期抓取經文的 Google 試算表。
   scheduleEnabled: true,
   scheduleUrl: 'https://docs.google.com/spreadsheets/d/11O0As3DWpT45otcL5T7BadMpPVWcWKAoiZ5OUPocMpA/edit?usp=sharing',
-  skippedVersion: '' // 使用者選擇略過的版本。
 };
 
 // ---------- 二進位工具位置（yt-dlp / deno / ffmpeg） ----------
@@ -1538,8 +1538,7 @@ function sanitizeConfig(input) {
     fontFamily: boundedString(value.fontFamily, DEFAULT_CONFIG.fontFamily, 100),
     zoomUrl: boundedString(value.zoomUrl, DEFAULT_CONFIG.zoomUrl, 4096),
     scheduleEnabled: value.scheduleEnabled !== false,
-    scheduleUrl: boundedString(value.scheduleUrl, DEFAULT_CONFIG.scheduleUrl, 4096),
-    skippedVersion: boundedString(value.skippedVersion, '', 64)
+    scheduleUrl: boundedString(value.scheduleUrl, DEFAULT_CONFIG.scheduleUrl, 4096)
   };
 }
 
@@ -2263,14 +2262,17 @@ function registerIpc() {
   trustedOn('stage:state', (event, stage) => {
     if (event.sender !== mainWindow?.webContents || !isPlainObject(stage)) return;
     projectionStage = stage;
+    appUpdates.setLive(Boolean(stage.locked || stage.step !== 'cover'));
     DevotionalDate.lock(stage.locked);
     if (hostWindow && !hostWindow.isDestroyed()) hostWindow.webContents.send('stage:state', stage);
   });
   trustedOn('stage:action', (event, action) => {
-    if (event.sender !== hostWindow?.webContents || !['retry', 'finish', 'reopen'].includes(action)) return;
+    if (updateInstallRequested || event.sender !== hostWindow?.webContents || !['retry', 'finish', 'reopen'].includes(action)) return;
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stage:action', action);
   });
-  trustedOn('host:reading-arrow', forwardHostReadingArrow);
+  trustedOn('host:reading-arrow', (event, key) => {
+    if (!updateInstallRequested) forwardHostReadingArrow(event, key);
+  });
   trustedOn('worship:playback', (event, state) => {
     if (event.sender === mainWindow?.webContents) updateHostWorshipPlayback(state);
   });
@@ -2343,28 +2345,12 @@ function registerIpc() {
 
   // ---------- 應用程式更新 ----------
   trustedHandle('app:version', () => app.getVersion());
-  trustedHandle('app:checkUpdate', async () => {
-    if (!app.isPackaged) return { ok: false, error: '開發模式不檢查更新，請使用安裝版。' };
-    try {
-      if (macNeedsInstallation()) return { ok: true, manual: true, ...await fetchLatestReleaseInfo() };
-      const r = await autoUpdater.checkForUpdates();
-      const info = r && r.updateInfo;
-      const available = !!(r && r.isUpdateAvailable);
-      return { ok: true, available, version: info ? info.version : app.getVersion() };
-    } catch (e) { return { ok: false, error: e.message }; }
-  });
-  trustedHandle('app:downloadUpdate', async () => {
-    try {
-      if (!app.isPackaged) return { ok: false, error: '開發模式不下載更新。' };
-      if (macNeedsInstallation()) return { ok: true, manual: true, ...await fetchLatestReleaseInfo() };
-      return await downloadAppUpdate();
+  ipcMain.handle('host:app-update', (event, action, revision) => {
+    if (!isTrustedIpcSender(event) || event.sender !== hostWindow?.webContents) {
+      throw new Error('請從主持台執行軟體更新');
     }
-    catch (e) { return { ok: false, error: e.message }; }
-  });
-  trustedHandle('app:quitAndInstall', async () => {
-    await Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]);
-    if (projectionStage?.locked) return { ok: false, error: '請在聚會結束回到封面後安裝' };
-    return requestUpdateInstallation();
+    if (action === 'state') return appUpdates.snapshot();
+    return appUpdates.command(action, revision);
   });
 
   trustedHandle('open:external', async (url) => {
@@ -2714,7 +2700,6 @@ async function createWindow() {
     if (tmpl.length && !window.isDestroyed()) Menu.buildFromTemplate(tmpl).popup({ window });
   });
 
-  window.webContents.once('did-finish-load', () => { checkLatestVersion(); });
   window.on('close', event => {
     if (!mayEndProjection(window)) event.preventDefault();
   });
@@ -2814,6 +2799,7 @@ function openHostWindow() {
   });
   window.on('closed', () => {
     if (hostWindow !== window) return;
+    appUpdates.hostClosed();
     hostWindow = null;
     clearCoordinatedWindowLayoutTimer();
     stopHostPresenceRefresh();
@@ -2822,6 +2808,7 @@ function openHostWindow() {
 }
 
 // ---------- 應用程式更新設定 ----------
+let appUpdates;
 let updateInstallRequested = false;
 let appUpdateDownloadPromise = null;
 
@@ -2864,24 +2851,40 @@ function requestUpdateInstallation(platform = process.platform, updater = autoUp
   }
 }
 
-function sendUpdate(channel, payload) {
-  if (mainWindow && !mainWindow.isDestroyed())
-    mainWindow.webContents.send(channel, payload);
-}
 function setupAutoUpdater() {
-  if (macNeedsInstallation()) return;
-  autoUpdater.autoDownload = false;
-  // 只在使用者明確要求時安裝，避免已下載的安裝程式在之後每次退出時再度啟動。
-  autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.on('update-available', (info) => sendUpdate('update:available', { version: info.version }));
-  autoUpdater.on('update-not-available', () => sendUpdate('update:none', {}));
-  autoUpdater.on('error', (err) => {
-    // quitAndInstall 的部分錯誤只會透過事件回報；允許使用者修正環境後重試。
-    updateInstallRequested = false;
-    sendUpdate('update:error', { error: String(err && err.message || err) });
+  const manual = macNeedsInstallation();
+  appUpdates = createAppUpdates({
+    enabled: app.isPackaged,
+    current: app.getVersion(),
+    manual,
+    lookup: fetchLatestReleaseInfo,
+    download: downloadAppUpdate,
+    install() {
+      // Squirrel may spend several seconds validating the ZIP after the
+      // decision to restart. Don't allow a fresh projection in that interval.
+      if (!usableWindow(mainWindow) || projectionStage?.locked) return { ok: false };
+      mainWindow.setEnabled(false);
+      const result = requestUpdateInstallation();
+      if (!result.ok && usableWindow(mainWindow)) mainWindow.setEnabled(true);
+      return result;
+    },
+    openRelease: openApprovedExternal,
+    flush: () => Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]),
+    notify(state) {
+      if (usableWindow(hostWindow)) hostWindow.webContents.send('host:update-state', state);
+    }
   });
-  autoUpdater.on('download-progress', (p) => sendUpdate('update:progress', { percent: p.percent }));
-  autoUpdater.on('update-downloaded', (info) => sendUpdate('update:downloaded', { version: info.version }));
+  if (manual) return;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.on('download-progress', ({ percent }) => appUpdates.progress(percent));
+  autoUpdater.on('error', (error) => {
+    // Some native installation errors are asynchronous.
+    console.warn('應用程式更新失敗', error.message);
+    if (updateInstallRequested && usableWindow(mainWindow)) mainWindow.setEnabled(true);
+    updateInstallRequested = false;
+    appUpdates.installationFailed();
+  });
 }
 
 // ---------- 啟動時比對 GitHub Releases 版本 ----------
@@ -2907,12 +2910,14 @@ async function fetchLatestReleaseInfo() {
   const version = tag.replace(/^v/i, '');
   if (!versionParts(version)) throw new Error('GitHub Release 版本格式不正確');
   const newer = isNewerVersion(version, app.getVersion());
-  if (process.platform !== 'darwin') return { version, available: newer, url: RELEASES_PAGE + '/latest' };
   const uploaded = new Set((Array.isArray(release.assets) ? release.assets : [])
     .filter(asset => asset?.state === 'uploaded' && asset.size > 0)
     .map(asset => asset.name));
-  const hasInstaller = uploaded.has('latest-mac.yml') &&
-    uploaded.has('Class-Host-Assistant-' + version + '-universal.zip');
+  const hasInstaller = process.platform === 'darwin'
+    ? (macNeedsInstallation()
+      ? uploaded.has('Class-Host-Assistant-' + version + '-universal.dmg')
+      : uploaded.has('latest-mac.yml') && uploaded.has('Class-Host-Assistant-' + version + '-universal.zip'))
+    : uploaded.has('latest.yml') && uploaded.has('class-host-assistant-setup-' + version + '.exe');
   return {
     version,
     available: newer && hasInstaller,
@@ -2920,24 +2925,18 @@ async function fetchLatestReleaseInfo() {
     url: hasInstaller ? RELEASES_PAGE + '/tag/' + encodeURIComponent(tag) : ''
   };
 }
-async function checkLatestVersion() {
-  try {
-    const latest = await fetchLatestReleaseInfo();
-    if (latest.available) sendUpdate('app:new-version', latest);
-  } catch (e) { console.warn('檢查應用程式版本失敗：', e.message); }
-}
-
 app.whenReady().then(async () => {
   if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(APP_ICON_PATH);
   configureRendererPermissions(session.defaultSession);
   DevotionalDate.configure((await readConfig()).preparationTime);
+  setupAutoUpdater();
   registerIpc();
   presenceManager.on('state', sendPresenceState);
   await ensureWritableYtDlp();
   await createWindow();
   if (LOCAL_TRIAL) openHostWindow();
   presenceManager.start().catch((error) => console.warn('啟動主持台即時連線失敗：', error.message));
-  setupAutoUpdater();
+  appUpdates.start();
   autoUpdateYtDlp().then((r) => { if (r && r.updated) console.log('yt-dlp 已更新至', r.to); });
   readConfig().then((cfg) => {
     const days = typeof cfg.cacheKeepDays === 'number' ? cfg.cacheKeepDays : 30;
@@ -2945,9 +2944,9 @@ app.whenReady().then(async () => {
       if (r.removed) console.log(`已清理 ${r.removed} 個快取，釋放 ${(r.freed / 1048576).toFixed(0)} MB`);
     });
   });
-  if (app.isPackaged && process.platform !== 'darwin') autoUpdater.checkForUpdates().catch(() => {});
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
+      appUpdates.start();
       createWindow().catch((error) => console.error('建立主視窗失敗：', error));
     } else if (mainWindow && !mainWindow.isDestroyed()) {
       const target = BrowserWindow.getFocusedWindow() || mainWindow;

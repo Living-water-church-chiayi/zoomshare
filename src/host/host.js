@@ -470,6 +470,11 @@ function selectedOnlineDepartures(derived) {
 function renderState(state) {
   ensureCurrentHostDate();
   currentState = state;
+  const updateSlot = state.configured ? document.querySelector('.host-clock-bar') : $('setupView');
+  if ($('appUpdate').parentNode !== updateSlot) {
+    if (state.configured) updateSlot.append($('appUpdate'));
+    else updateSlot.prepend($('appUpdate'));
+  }
   setHidden($('setupView'), state.configured);
   setHidden($('consoleView'), !state.configured);
   if (!state.configured) return;
@@ -684,6 +689,7 @@ function handleHostReadingKeydown(event) {
 
 async function init() {
   setupConsole();
+  setupHostUpdates();
   document.body.classList.add(window.hostApi.platform === 'darwin' ? 'plat-mac' : 'plat-win');
   updateHostDisplayScale();
   updateHostClock();

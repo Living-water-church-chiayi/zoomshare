@@ -36,6 +36,21 @@
           <span>台北時間</span>
           <time id="hostClock" class="host-clock" aria-label="台北時間"></time>
         </div>
+        <section id="appUpdate" class="app-update" aria-label="軟體更新" hidden>
+          <div class="update-heading">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+            </svg>
+            <strong id="updateHeadline" role="status"></strong>
+            <span id="updatePercent" aria-hidden="true"></span>
+          </div>
+          <p id="updateDetail" hidden></p>
+          <progress id="updateMeter" max="100" aria-label="軟體更新下載進度" hidden></progress>
+          <div class="update-actions" id="updateActions">
+            <button type="button" id="installUpdate" class="primary">更新並重啟</button>
+            <button type="button" id="deferUpdate">聚會後提醒</button>
+          </div>
+        </section>
         <div id="stageReader" class="stage-reader" hidden>
           <div id="stagePage"></div>
           <div id="stageChoices"></div>
@@ -140,6 +155,11 @@
         </details>
       </footer>
     </section>
+    <div class="update-tools" id="updateTools" hidden>
+      <span id="updateVersion"></span>
+      <button type="button" id="checkUpdate">檢查軟體更新</button>
+      <span id="updateFeedback" role="status"></span>
+    </div>
   </main>
 
   <script src="../renderer/bible.js"></script>
@@ -147,6 +167,7 @@
   <script src="../presence-shared.js"></script>
   <script src="../assignment-shared.js"></script>
   <script src="console.js"></script>
+  <script src="updates.js"></script>
   <script src="host.js"></script>
 </body>
 </html>
