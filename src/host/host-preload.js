@@ -4,11 +4,19 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('hostApi', {
   platform: process.platform,
+  stage: () => ipcRenderer.invoke('stage:current'),
+  onStage: (fn) => ipcRenderer.on('stage:state', (_event, stage) => fn(stage)),
+  stageAction: (action) => ipcRenderer.send('stage:action', action),
   getState: () => ipcRenderer.invoke('presence:state'),
   pair: (settings) => ipcRenderer.invoke('presence:pair', settings),
   unpair: () => ipcRenderer.invoke('presence:unpair'),
   refresh: () => ipcRenderer.invoke('presence:refresh'),
   saveAssignments: (assignments) => ipcRenderer.invoke('presence:assignments', assignments),
+  onDevotional: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('devotional:changed', listener);
+    return () => ipcRenderer.removeListener('devotional:changed', listener);
+  },
   utmostToday: () => ipcRenderer.invoke('host:utmost-today'),
   scriptureCurrent: () => ipcRenderer.invoke('host:scripture-current'),
   worshipPlayback: () => ipcRenderer.invoke('host:worship-playback'),

@@ -1,21 +1,54 @@
-# 靈修封面 (Lingxiu Cover)
+# 靈修班主持助手
 
-晨更 / 靈修班開始前用的 **16:9 封面 + 背景音樂 / 敬拜影片** 桌面工具，Windows / Mac 通用。
+給靈修班主持人使用的 Windows / macOS 桌面工具，可播放敬拜影片、投影經文，並在獨立主持台安排讀經人員。
 取代原本每天手開 PowerPoint 的流程：拖圖換背景、日期自動、貼 YouTube 連結即可無廣告播放背景音樂與敬拜影片。
 
 ## 功能
 
 - **16:9 視窗**：可自由縮放但永遠維持 16:9（專為 Zoom 視窗分享，不用系統全屏）。
 - **拖圖換背景**：把圖片拖進視窗（或按「選擇圖片」），整張圖**完整顯示、不裁切**；非 16:9 留白可選「同圖模糊」或「純黑」。
-- **日期自動**：依台北時間顯示靈修日期，每日 17:30 切至隔天（格式 M/D，可手動覆蓋）。
+- **日期自動**：依台北時間顯示靈修日期，預設每日 10:00 切至隔天（格式 M/D，可手動覆蓋）。
 - **文字可編輯**：標題、副標題、本日經文標籤、讀經進度，皆可在設定中修改並自動保存。
-- **傍晚預備隔天**：以台北時間為準，每日 17:30 自動將封面日期、經文、竭誠獻上、公告及主持台排班切換至隔天；跨午夜仍維持同一份預備資料。隔天未排經文時顯示待更新，不沿用前一天的經文。
+- **預備隔天**　每台電腦都可以在「設定 → 每日內容 → 隔天預備時間」指定台北時間，例如 09:15 或 12:00。未設定時採 10:00，舊版升級後也適用。自動日期、經文、教材、公告及排班使用同一個靈修日期。敬拜或閱讀中保留原日期，回到封面後才換日。跨午夜維持同一份預備資料，週末也按日曆切換。手動封面日期僅影響封面與公告日期。
 - **背景音樂（YouTube，無廣告）**：貼上連結 → 背景自動下載快取為音檔 → 點 🎵 即播、可開機自動播放。
 - **敬拜影片（YouTube，無廣告）**：貼上連結 → 背景預先下載快取 → 點「敬拜」在視窗內 16:9 播放，背景音樂自動淡出；按「返回封面」即可回到封面。
 - **無廣告、流暢**：使用 `yt-dlp` 抽取串流並下載快取為本地檔（mp3 / mp4），播放時讀本地檔，無廣告、不卡頓、可重複使用。
 - **yt-dlp 自動更新**：開機在背景靜默檢查 GitHub 最新版並更新到使用者目錄（可寫），設定中亦有「立即檢查更新」。
 - **字體**：只封裝畫面實際使用的 **Source Han Sans TC Bold/Heavy** 與 **Source Han Serif TC Bold**，並保留跨平台系統字體 fallback；避免把未使用字重塞進安裝檔。
 - **📋 早靈修班公告一鍵複製**：工具列按「📋 複製公告」→ 自動用「今天日期 + 試算表經文 + Zoom 連結」組成群組訊息 → 寫到剪貼簿 → 跳通知 → 直接到群組 Ctrl+V 貼上（不必每天改日期、改帳號、改密碼）。
+
+## 敬拜選曲與主持台
+
+- 在「設定 → 敬拜與音樂 → 本週敬拜與常用歌曲」確認歌名及連結，再按「選為本週敬拜」。以目前靈修日期所屬的週一至週日為一週。每週只保留最後確認的選曲，最近 104 筆依影片 ID 統計選用週數。不同版本的影片分別計算。試聽、播放和「套用」都不會寫入排行。套用會更改本機播放設定，換影片時重設播放範圍。
+- 同一服務的配對電腦可重新整理查看共用紀錄。未配對及試用模式各自保留本機紀錄，不自動上傳。共用服務未更新或中斷時，介面會顯示尚未同步。請先更新主持台服務，再分發新版 App。
+- 敬拜可以試聽 IN 起 5 秒或 OUT 前 10 秒，短片段只播放所選範圍。試聽完畢自動暫停，按播放從 IN 正式開始。拖曳時按 Esc 可取消。
+- 啟動時清理超過保留天數的媒體快取，預設 30 天，可選 7、14、30、90 天或關閉。載入既有媒體會更新檔案使用時間，單純查詢是否存在不更新。目前設定和處理中的檔案會保留。清理不影響週紀錄和日後選用。
+- 主持台先核對經文、影片、教材、分享和名單。預備時可重新檢查。離線時使用已成功取得的同日資料，經文還須符合範圍。網路恢復後可重試。主持台上方顯示投影頁碼、目前和下一位讀者，同頁多人時點選交接。可搜尋、依序安排、對調同組兩人、替補離線同工及復原一步。最後一頁可完成並回封面，同一靈修日可重開末頁。字級偏好存在本機。
+- 在「一般設定 → 閱讀操作」可固定封面工具列。設定儲存失敗可重試。現場投影期間暫緩顯示版本更新提示。
+
+## 靈修教材與手冊
+
+新增的指定日期教材需在試算表 B 欄填入「休息」、「暫停聚會」或「自訂教材」，再勾選 E 欄啟用。休息可在 F 欄補充原因。僅填備註或未勾選不會停課。自訂教材在 C、D 欄指定一至兩個篇次，對應「嚴肅會手冊」分頁的 A 欄，正文填入該分頁 D 欄。若現有下拉選單限制輸入，須先加入新選項。主持台會提示未來七天待確認的指定篇次。
+
+開啟原讀經試算表的[靈修教材分頁](https://docs.google.com/spreadsheets/d/11O0As3DWpT45otcL5T7BadMpPVWcWKAoiZ5OUPocMpA/edit#gid=20270105)。新版使用預設讀經表，請保留兩個教材分頁及欄位順序，並啟用「自動更新靈修進度」。讀經範圍仍由工作表 1 的 A 至 F 欄提供。主持台沿用原本的分享者名單與四個朗讀名額。
+
+1. 在「預設」列選擇《竭誠獻上》或《靈命日糧》。兩者都按台北靈修日期取文，依這台電腦的設定預備隔天內容。
+2. 個別日期以完整年月日填寫，例如 `2027-01-05`。選「嚴肅會」時，選擇一個或兩個篇次。確認後勾選「啟用」，未啟用的日期沿用預設。手冊本身印的日期不影響順序。避免同一日期勾選兩列。
+3. 在主持台按「更新名單」或在投影設定按「立即更新進度」，核對「靈修教材」。封面閱讀文字中單獨一行的「竭誠獻上」會跟著替換，保留其他自訂文字。
+4. 嚴肅會只朗讀正文。程式按字數分配給最多四位讀者，保留段落順序和完整性，標點與空白不計。主持台顯示每位讀者的段號、字數與起讀文字。投影標示第幾位和段號範圍，跨頁顯示「續」。方向鍵翻頁。分行的短詩共用一個段號，若有兩篇，第二篇接續第一篇的段號。手冊尚缺內容時會顯示提示。
+5. 《竭誠獻上》優先在原有段落之間換人。若兩人能各讀約 45%～55% 的正文，就安排兩人。其他情況依段落和字數分配，最多四人。全文只有一段且達 180 字時會嘗試分給兩人。長段中途交接優先選在完整句子之後，其次考慮分號或逗號。投影保留原本的分段和縮排，橘色底線標出讀到哪裡換人。主持台顯示每位的段號、字數、起讀文字和交接句末。
+
+[嚴肅會手冊分頁](https://docs.google.com/spreadsheets/d/11O0As3DWpT45otcL5T7BadMpPVWcWKAoiZ5OUPocMpA/edit#gid=20270106)的上冊 18 週依[大會手冊](https://www.timefortaiwan.org/landing)編排。每部電腦首次使用上冊時會下載並核對 PDF，之後沿用本機檔案，查詢日期與篇次仍需要網路。上冊 D 欄留白就由程式讀原文，可用 B、C 欄調整經文出處和標題。原文引述經文使用國家發展委員會提供的全字庫正楷體（2015）。
+
+下冊或自訂版本請在 D 欄填正文，每段換一行。E、F 欄的禱告重點和禱告僅供備查，不投影，也不分配朗讀。G、H 欄供同工查閱來源。支援共用教材的版本可直接讀取補入的正文。啟用日期後，同一天若已開啟 App，可到「設定 → 每日內容 → 立即更新今日進度」重新載入。
+
+2027 年第一季的日期初始為草稿。2 月 4 日小年夜休息，2 月 5 日接下冊第 1 週，2 月 23 日起讀下冊第 1 天。3 月 16 至 19 日讀第 13 至 16 天，3 月 26 日讀完第 20 天，3 月 30 日恢復《竭誠獻上》。
+
+## 敬拜起訖預覽
+
+拖曳 IN 或 OUT 會暫停播放並即時更新畫面。主持台改顯示起點或終點的時間，放開後儲存。按住拖曳時按 Esc 可取消。方向鍵微調 1 秒，按住 Shift 微調 5 秒。按播放或空白鍵從 IN 播放，正常播到 OUT 才自動前往經文。需要從其他位置開始時，可先移動時間軸的播放位置。
+
+可用 `npm run test:worship` 在 Electron 中測試這些操作。測試使用專案內或系統上的 FFmpeg 建立暫存無聲影片。
 
 ## 開發 / 執行
 
@@ -41,37 +74,19 @@ npm run build:mac    # macOS universal .dmg + zip（需在 macOS 12+ 執行）
 
 ## 軟體自動更新（app 內一鍵更新）
 
-本 app 內建 `electron-updater`，更新檔發布在本專案的 **GitHub Releases**。Windows 安裝版可使用下列自動更新流程；macOS 目前一律採手動更新，app 會檢查新版並開啟 Releases 下載頁：
+Windows 和 macOS 安裝版透過 `electron-updater` 讀取公開的 GitHub Releases。啟動時檢查版本，也可以在「設定 → 一般設定 → 軟體更新」手動檢查。Windows 及設定頁的更新下載完成後，按「重新啟動並安裝」完成升級。
 
-- 開啟 app 時**自動在背景檢查**是否有新版；有新版會跳提示。
-- 或到 **設定 → 軟體更新 → 檢查軟體更新** 手動檢查。
-- 按下後**自動下載** → 顯示進度 → 完成後按「**重新啟動以安裝更新**」即完成升級。
-- Windows 自動更新完成後會保留並補回桌面捷徑；若捷徑被刪掉，下次更新或手動重裝會重新建立。
+**第一次從舊版升級 Mac**　請結束「靈修封面」，下載新版 DMG，將「靈修班主持助手」拖入「應用程式」後從該處開啟，並改用新圖示。舊版程式名稱不同，可能仍在原處。原有設定、配對及快取資料夾會保留。不要直接從磁碟映像執行。
 
-> 更新來源設定在 `electron-builder.yml` 的 `publish:` 區塊（`Living-water-church-chiayi/zoomshare`）。repo 必須維持 **public**，使用者端才能免 token 下載更新。
->
-> **Mac 版無論是否簽章，目前都只支援手動到 Releases 下載新版。** Developer ID 簽章與 Apple 公證仍很重要，可避免 Gatekeeper 警告並讓安裝體驗更順暢，但本版不會在 app 內自動替換程式。
->
+**Mac 後續更新**　從 1.0.55 起，按封面的「更新並重啟」會下載新版、交由 macOS 核對簽章並重新啟動。若下載期間已進入聚會，請回到封面再確認安裝。安裝位置無寫入權限、首次開啟或受管理的電腦仍可能需要系統授權。
+
 > 若 macOS 在載入 YouTube 音樂或敬拜影片時顯示 `HTTP 403`，那是 YouTube 拒絕媒體下載請求；若畫面同時顯示「更新下載工具中」，指的是更新內建 `yt-dlp` 下載工具，不是 macOS app 更新檔下載失敗。
 
 ### 發布新版本 SOP
 
-每次要發新版，只需 3 步：
-
-```bash
-# 1) 改版號：編輯 package.json 的 "version"（例如 1.0.1 → 1.0.2）※ 必須改，否則不算新版
-
-# 2) 設定環境（每個新的 git-bash 視窗都要設一次）
-export PATH="$PATH:/c/Program Files/GitHub CLI"
-gh auth login --hostname github.com --git-protocol https --web
-export GH_TOKEN="$(gh auth token)"
-cd /d/zoomshare
-
-# 3) 一鍵打包並發布為「正式版」Release（Windows）
-npm run publish:win
-```
-
-因為 `electron-builder.yml` 設了 `releaseType: release`，發布出來會**直接是正式版**（不是草稿），使用者立即可更新。
+1. 執行 `npm version patch --no-git-tag-version`，驗證 `npm test`、`npm run test:layout`、`npm run test:host-layout`、`npm run test:session`、`npm run test:worship`。提交變更並推送 main。
+2. 以該提交為目標，建立對應版號的 GitHub Release 草稿。以 workflow_dispatch 執行 build-windows.yml。Mac 使用下方本機正式建置流程，或在已設定正式憑證及公證授權的專案執行 build-mac.yml。請勿使用舊自簽憑證。
+3. 驗證兩平台的安裝檔、更新資訊檔及 blockmap 已全部上傳，核對版號及雜湊，然後發布草稿。不可覆寫已公開的同版號安裝檔。
 
 ### 首次設定（只做一次）
 
@@ -125,27 +140,25 @@ npm install
 bash scripts/setup-mac.sh
 
 # 只打包（不發布）——先本機測試用
-npm run build:mac           # 產出 dist/Lingxiu-Cover-<版號>-universal.dmg 與 .zip
+npm run build:mac           # 產出 dist/Class-Host-Assistant-<版號>-universal.dmg 與 .zip
 
-# 打包並發布到 GitHub Releases（供 Mac 手動下載新版）
-brew install gh                                    # 若尚未安裝 GitHub CLI
-gh auth login --hostname github.com --git-protocol https --web
-export GH_TOKEN="$(gh auth token)"
-npm run publish:mac         # 上傳 .dmg + .zip + latest-mac.yml 到 Release
+# 正式版使用已設定的本機鑰匙圈公證設定檔。維持相同的 Developer ID 團隊和 bundle ID。
+export APPLE_KEYCHAIN_PROFILE='公證設定檔名稱'
+npx electron-builder --mac --universal --publish never -c.forceCodeSigning=true -c.mac.notarize=true -c.dmg.sign=true
+app_path="dist/mac-universal/靈修班主持助手.app"
+codesign --verify --deep --strict "$app_path"
+xcrun stapler validate "$app_path"
+spctl --assess --type execute "$app_path"
 ```
 
-> - `electron-builder.yml` 會產生 universal `dmg`、`zip` 與 `latest-mac.yml`，保留未來啟用原生更新所需的檔案；本版 Mac app 仍只會開啟 Releases 讓使用者手動安裝。
-> - Windows 版與 Mac 版**發布到同一個 GitHub Release**（同版號 tag）。Windows 版使用 `latest.yml` 自動更新；Mac 版透過 GitHub 最新版本資訊提示使用者下載。建議先在其中一台發布（會建立該版 Release），另一台再對同版號 `publish` 補上另一平台的產物。
-> - setup 腳本下載固定版本及固定 SHA-256，將 Deno、ffmpeg、ffprobe 的兩種架構以 `lipo` 合成 universal，並驗證架構、版本及 ad-hoc 簽章；不再依賴 Rosetta。
-> - CI 有完整 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD` 時會做 Developer ID 簽章；再加上 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 才會公證。請在發版前先設好 secrets；已發布的同版號產物不應原地替換。
-> - 未提供完整憑證 secrets 時 CI 仍可產生未簽章檔。首次開啟可能需到「系統設定 → 隱私權與安全性」允許執行，之後更新也必須手動從 GitHub Releases 下載。
+上傳 DMG、ZIP、兩個 blockmap 及 latest-mac.yml 到同一版草稿。Mac 內建更新需要 ZIP 及 latest-mac.yml。Windows 需要 EXE、blockmap 和 latest.yml。Mac CI 若缺少 Developer ID 或 Apple 公證設定會停止。請勿將憑證私鑰、密碼或權杖提交到 Git。
 
 ## 在 Windows 上打包 .exe
 
 ```bash
 npm install
 bash scripts/setup-win.sh  # 下載 yt-dlp / deno / ffmpeg 到 resources/bin/win（git clone 後需先執行）
-npm run build:win          # 只打包，產出 dist/靈修封面-<版號>-setup.exe
+npm run build:win          # 只打包，產出 dist/class-host-assistant-setup-<版號>.exe
 # 或：npm run publish:win   # 打包並發布到 GitHub Releases（見上方「軟體自動更新」章節）
 ```
 

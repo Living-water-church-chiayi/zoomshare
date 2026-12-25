@@ -36,21 +36,26 @@
   function moveMarker(config, duration, edge, position) {
     if (!Number.isFinite(duration) || duration < 1 || !Number.isFinite(position)) return null;
     const range = playbackRange(config, duration);
-    const maximum = Math.floor(duration);
-    const second = Math.max(0, Math.min(maximum, Math.round(position)));
-    const start = edge === 'in' ? Math.min(second, Math.max(0, Math.floor(range.end - 1))) : range.start;
-    const end = edge === 'out' ? Math.max(second, Math.floor(start) + 1) : range.end;
-    return { worshipStartSeconds: start, worshipEndSeconds: end >= maximum ? null : end };
+    if (edge === 'in') {
+      const start = Math.max(0, Math.min(Math.round(position), Math.floor(range.end - 1)));
+      return { worshipStartSeconds: start, worshipEndSeconds: config.worshipEndSeconds ?? null };
+    }
+    const end = Math.max(Math.round(position), Math.ceil(range.start + 1));
+    return { worshipStartSeconds: range.start, worshipEndSeconds: position >= duration || end >= duration ? null : end };
   }
 
   function countdownState(value) {
     if (!value || value.active !== true) return { active: false };
     const { position, end, duration } = value;
     const ready = [position, end, duration].every(Number.isFinite) && duration > 0 && end > 0;
+    if (ready && (value.marker === 'in' || value.marker === 'out')) {
+      return { active: true, marker: value.marker, markerSeconds: Math.floor(Math.max(0, Math.min(position, duration))),
+        remainingSeconds: null, paused: true, preview: true, tone: 'normal' };
+    }
     const remainingSeconds = ready ? Math.ceil(Math.max(0, Math.min(end, duration) - Math.max(0, position))) : null;
     const tone = remainingSeconds === null || remainingSeconds > 60 ? 'normal'
       : remainingSeconds > 30 ? 'minute' : remainingSeconds > 15 ? 'soon' : 'ending';
-    return { active: true, remainingSeconds, tone, paused: value.paused === true, preview: value.preview === true };
+    return { active: true, remainingSeconds, tone, ...(['in', 'out'].includes(value.trial) && { trial: value.trial }), paused: value.paused === true, preview: value.preview === true };
   }
 
   return { parseTimeParts, playbackRange, envelopeVolume, moveMarker, countdownState };

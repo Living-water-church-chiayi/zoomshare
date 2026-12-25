@@ -16,7 +16,11 @@ let worshipMetadataCancel = null;
 let worshipRangeFinished = false;
 let worshipRangePreview = false;
 let worshipMarkerDrag = null;
-let worshipRangeSaveTimer = null;
+// A marker preview outlives pointer capture. A seek to duration can deliver
+// 'ended' after release, even when playback is paused.
+let worshipMarkerPreview = null;
+let trialEdge = '';
+let trialEnd = 0;
 let worshipEnvelopeVolume = 1;
 let lastNativeEnvelopeVolume = -1;
 let nativeMusicLoaded = false;
@@ -31,10 +35,14 @@ let flowPageIndex = 0;
 let flowLoading = false;
 let cachedUtmost = null;
 let cachedUtmostDateKey = '';
+let utmostRequest = null;
+let utmostRefreshFailed = false;
 let cachedBible = null;
 let cachedBibleKey = '';
+let scriptureRefreshFailed = false;
 let scriptureRequest = null;
 let scriptureRequestToken = 0;
+let displayedReading = { key: '', content: '' };
 let lastDailyRefreshDateKey = '';
 let lastDailyRefreshOkDateKey = '';
 let dailyRefreshInFlight = null;
@@ -54,7 +62,8 @@ let flowWheelResetTimer = null;
 let worshipRequestToken = 0;
 let worshipSeeking = false;
 let worshipSeekResumeAfterCommit = false;
-let worshipSeekCommitToken = 0;
+// A newer gesture owns playback, including any native audio still awaiting a reply.
+let worshipTransportToken = 0;
 let worshipSeekPreviewTimer = null;
 let worshipSeekPreviewInFlight = false;
 let worshipSeekPreviewPosition = null;
@@ -195,6 +204,10 @@ function zoomLaunchUrl(url) {
 }
 
 // ---------- 封面 ----------
+function materialLabel() {
+  return (cachedUtmostDateKey === appDateKey() && cachedUtmost?.label) || '竭誠獻上';
+}
+
 function applyCover(backgroundUrl) {
   $('dateText').textContent = cfg.dateAuto ? systemDateMD() : (cfg.dateManual || systemDateMD());
   $('title1').textContent = cfg.title1 || '';
@@ -204,8 +217,8 @@ function applyCover(backgroundUrl) {
 
   const rl = $('readingLines');
   rl.innerHTML = '';
-  const lines = [scriptureIsCurrent() ? formatRef() : '讀經進度待更新'].concat(
-    (cfg.readingExtra || '').split('\n').map((s) => s.trim()).filter(Boolean)
+  const lines = cachedRest() ? [cachedUtmost.title || '暫停聚會'] : [scriptureIsCurrent() ? formatRef() : '讀經進度待更新'].concat(
+    (cfg.readingExtra || '').split('\n').map(s => s.trim() === '竭誠獻上' ? materialLabel() : s.trim()).filter(Boolean)
   );
   lines.forEach((line) => {
     if (!line) return;
@@ -348,8 +361,7 @@ function onScriptureChange(which) {
   invalidateScriptureData();
   updateRefPreview();
   applyCover(null);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.setConfig(cfg), 300);
+  saveSettings();
 }
 
 // 套用 Google 試算表中今天的經文範圍。
@@ -361,6 +373,9 @@ function applyScheduleRow(row, dateKey = appDateKey()) {
   const sv = clampNum(row.startV, 1, bk.v[sc - 1]);
   const ec = clampNum(row.endCh, sc, nCh);
   const ev = clampNum(row.endV, ec === sc ? sv : 1, bk.v[ec - 1]);
+  if (cfg.scriptureDateKey === dateKey && scriptureRefKey() === scriptureRefKey({
+    book: bk.n, startCh: sc, startV: sv, endCh: ec, endV: ev
+  })) return true;
   cfg.scriptureBook = bk.n;
   cfg.scriptureDateKey = dateKey;
   cfg.scriptureStartCh = sc; cfg.scriptureStartV = sv;
@@ -368,7 +383,7 @@ function applyScheduleRow(row, dateKey = appDateKey()) {
   fillScriptureControls();
   applyCover(null);
   invalidateScriptureData();
-  window.api.setConfig(cfg);
+  saveSettings();
   return true;
 }
 async function applySchedule(manual, forceRefresh = false) {
@@ -380,10 +395,10 @@ async function applySchedule(manual, forceRefresh = false) {
   if (!r.ok) { const m = '讀取失敗：' + (r.error || ''); if (st) st.textContent = m; if (manual) toast(m, 4000); return false; }
   if (!r.found) { const m = '找不到 ' + systemDateMD() + ' 的排程'; if (st) st.textContent = m; if (manual) toast(m, 3500); return false; }
   if (applyScheduleRow(r.row, r.date)) {
-    const m = '已更新 ' + systemDateMD() + '：' + formatRef();
+    const m = (r.stale ? '沿用離線排程 ' : '已更新 ') + systemDateMD() + '：' + formatRef();
     if (st) st.textContent = m;
     if (manual) toast(m, 3000);
-    return true;
+    return !r.stale;
   } else {
     const m = '排程資料格式不正確：' + r.row.book;
     if (st) st.textContent = m;
@@ -577,7 +592,7 @@ function focusWorshipTitleEditor() {
   $('inWorshipTitle').focus();
 }
 
-function buildAnnounceText(now = new Date()) {
+function buildAnnounceText(now = new Date(), material = '竭誠獻上') {
   const z = parseZoomUrl(cfg.zoomUrl);
   const idFmt = z.id ? z.id.replace(/(\d{1,4})(?=(\d{4})+(?!\d))/g, '$1 ').trim() : '';
   const ref = formatScriptureAnnouncementRef();
@@ -588,7 +603,7 @@ function buildAnnounceText(now = new Date()) {
     '',
     '請預備大家的聖經',
     '【聖經】' + ref,
-    '【竭誠獻上】',
+    '【' + material + '】',
     '',
     '主題: 早靈修班',
     '時間: 週二-周五 8:30 am',
@@ -617,13 +632,19 @@ async function copyAnnounce() {
     toast('靈修日期的經文尚未取得，請先更新進度再複製公告', 4000);
     return;
   }
+  if (cachedRest()) { toast('這一天暫停聚會，不產生聚會公告'); return; }
   const worship = await ensureCurrentWorshipAnnouncementTitle(true);
   if (worship.url && !worship.title) {
     focusWorshipTitleEditor(worship.url);
     toast('無法自動取得歌名，請先填寫「公告歌名」再複製', 5200);
     return;
   }
-  const text = buildAnnounceText();
+  const reading = await ensureUtmostData();
+  if (!reading.ok && materialLabel() === '靈修教材') {
+    toast('請先確認今天的靈修教材，再複製公告。', 4000);
+    return;
+  }
+  const text = buildAnnounceText(new Date(), materialLabel() + (reading.entries?.[0]?.id ? '・' + reading.title : ''));
   await window.api.writeClipboard(text);
   toast('已複製公告，可以直接貼到群組上', 3200);
 }
@@ -727,6 +748,8 @@ function readWorshipTime(prefix) {
 
 function fillSettings() {
   cfg.fillMode = 'blur';
+  $('preparationTime').value = cfg.preparationTime || '10:00';
+  $('pinToolbar').checked = !!cfg.pinToolbar;
   $('dateAuto').checked = !!cfg.dateAuto;
   $('manualDateFields').hidden = !!cfg.dateAuto;
   fillDateSelects();
@@ -753,11 +776,28 @@ function fillSettings() {
 function collectSettings() {
   const start = readWorshipTime('worshipStart') ?? 0;
   const end = readWorshipTime('worshipEnd');
-  if (Number.isFinite(start) && Number.isFinite(end) && end <= start) {
+  const reversed = Number.isFinite(start) && Number.isFinite(end) && end <= start;
+  if (reversed) {
     $('worshipEndMinutes').setCustomValidity('結束時間必須晚於開始時間');
   }
-  if (!Number.isFinite(start) || end !== null && (!Number.isFinite(end) || end <= start)) return false;
-  if (!$('worshipFadeIn').checkValidity() || !$('worshipFadeOut').checkValidity()) return false;
+  // The two endpoints form a pair. Keep the last valid pair while editing,
+  // without blocking changes to the daily schedule or unrelated controls.
+  const validRange = Number.isFinite(start) && (end === null || Number.isFinite(end)) && !reversed;
+  if (validRange) {
+    cfg.worshipStartSeconds = start;
+    cfg.worshipEndSeconds = end;
+  }
+  const fadeInValid = $('worshipFadeIn').checkValidity();
+  const fadeOutValid = $('worshipFadeOut').checkValidity();
+  if (fadeInValid) cfg.worshipFadeInSeconds = Number($('worshipFadeIn').value);
+  if (fadeOutValid) cfg.worshipFadeOutSeconds = Number($('worshipFadeOut').value);
+  const error = reversed ? '起訖未儲存，結束時間須晚於開始'
+    : !validRange ? '起訖未儲存，請檢查分、秒（0–59 秒）'
+    : !fadeInValid || !fadeOutValid ? '淡入或淡出未儲存，請填 0–10 秒，最多一位小數' : '';
+  const hint = $('settingsSaveHint');
+  hint.classList.toggle('has-error', !!error);
+  const message = error || '變更會自動儲存';
+  if (hint.textContent !== message) hint.textContent = message;
 
   cfg.fillMode = 'blur';
   cfg.dateAuto = $('dateAuto').checked;
@@ -771,10 +811,6 @@ function collectSettings() {
   cfg.worshipTitleUrl = cfg.worshipUrl;
   if (cfg.worshipTitle) $('inWorshipTitle').dataset.url = cfg.worshipUrl;
   else delete $('inWorshipTitle').dataset.url;
-  cfg.worshipStartSeconds = start;
-  cfg.worshipEndSeconds = end;
-  cfg.worshipFadeInSeconds = Number($('worshipFadeIn').value);
-  cfg.worshipFadeOutSeconds = Number($('worshipFadeOut').value);
   cfg.musicVolume = parseFloat($('musicVolume').value);
   cfg.autoPlayMusic = $('autoPlayMusic').checked;
   cfg.preventLeftArrowWorship = $('preventLeftArrowWorship').checked;
@@ -793,9 +829,33 @@ async function pasteInto(inputId) {
   }
 }
 
-let saveTimer = null;
+function saveSettings() {
+  const revision = ++pendingSettingsSave;
+  const hint = $('settingsSaveHint');
+  const cutoff = cfg.preparationTime;
+  const valid = !hint.classList.contains('has-error');
+  if (valid) hint.textContent = '儲存中…';
+  $('retrySave').hidden = true;
+  return window.api.setConfig(cfg).then(() => {
+    if (revision !== pendingSettingsSave) return;
+    if (valid) hint.textContent = '已儲存';
+    if (cutoff !== savedCutoff) {
+      savedCutoff = cutoff;
+      DevotionalDate.configure(cutoff);
+      refreshDailyReadingData({ forceRefresh: true }).catch(console.warn);
+      if ($('songs').open) $('songRefresh').click();
+    }
+    checkVideo();
+  }).catch(error => {
+    if (revision !== pendingSettingsSave) return;
+    if (valid) hint.textContent = '儲存失敗';
+    $('retrySave').hidden = false;
+    toast('設定儲存失敗：' + error.message, 3000);
+  });
+}
+
 function onSettingsChanged() {
-  if (collectSettings() === false) return;
+  collectSettings();
   $('manualDateFields').hidden = !!cfg.dateAuto;
   applyCover(null);
   if (USE_NATIVE_MAC_AUDIO) {
@@ -803,8 +863,7 @@ function onSettingsChanged() {
   } else {
     $('bgAudio').volume = cfg.musicVolume;
   }
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.setConfig(cfg), 300);
+  saveSettings();
 }
 
 // ---------- 下載進度 ----------
@@ -879,9 +938,10 @@ async function prefetch(kind) {
   const url = kind === 'video' ? cfg.worshipUrl : cfg.musicUrl;
   if (!url) return;
   const s = await window.api.mediaStatus(url, kind, cfg.videoQuality);
-  if (s.cached) return;
+  if (s.cached) { if (kind === 'video') checkVideo(); return; }
   handleMediaProgress({ kind, percent: 0, phase: 'prepare', url });
   const r = await window.api.ensureMedia(url, kind, cfg.videoQuality);
+  if (kind === 'video') checkVideo();
   handleMediaProgress({ kind, percent: r.ok ? 100 : 0, phase: r.ok ? 'done' : 'error', url });
   if (!r.ok) {
     const hint = kind === 'video' ? '，可以更換影片連結' : '';
@@ -892,11 +952,23 @@ async function prefetch(kind) {
 }
 
 // ---------- 背景音樂 ----------
+function stopMusicImmediately() {
+  musicRequestToken++;
+  musicDesired = false;
+  musicPlaying = false;
+  if (musicFadeTimer) {
+    clearInterval(musicFadeTimer);
+    musicFadeTimer = null;
+  }
+  if (USE_NATIVE_MAC_AUDIO) stopNativeMusic();
+  else $('bgAudio').pause();
+  setMusicSwitchState(false);
+}
+
 async function resolveAndPlayMusic() {
   if (!isMainCover()) return;
   if (!cfg.musicUrl) {
-    musicDesired = false;
-    setMusicSwitchState(false);
+    stopMusicImmediately();
     toast('請先設定背景音樂 YouTube 連結');
     openSettings('media');
     $('backgroundMusicSettings').open = true;
@@ -905,19 +977,28 @@ async function resolveAndPlayMusic() {
   }
   const requestedUrl = cfg.musicUrl;
   const requestToken = ++musicRequestToken;
+  const isCurrent = () => requestToken === musicRequestToken && cfg.musicUrl === requestedUrl && musicDesired && isMainCover();
+  if (musicFadeTimer) {
+    clearInterval(musicFadeTimer);
+    musicFadeTimer = null;
+  }
   musicDesired = true;
   setMusicSwitchState(true);
   const a = $('bgAudio');
-  const st = await window.api.mediaStatus(requestedUrl, 'audio');
-  if (requestToken !== musicRequestToken || cfg.musicUrl !== requestedUrl || !isMainCover()) return;
-  const needDownload = !st.cached;
-  if (needDownload) handleMediaProgress({ kind: 'audio', percent: 0, phase: 'prepare', url: requestedUrl });
-  const r = await window.api.ensureMedia(requestedUrl, 'audio');
-  if (needDownload) handleMediaProgress({ kind: 'audio', percent: r.ok ? 100 : 0, phase: r.ok ? 'done' : 'error', url: requestedUrl });
-  if (requestToken !== musicRequestToken || cfg.musicUrl !== requestedUrl || !musicDesired || !isMainCover()) return;
-  if (!r.ok) { musicDesired = false; setMusicSwitchState(false); toast('背景音樂下載失敗：' + r.error, 4000); return; }
-  const resolvedSrc = normalizeMediaUrl(r.path);
   try {
+    const st = await window.api.mediaStatus(requestedUrl, 'audio');
+    if (!isCurrent()) return;
+    const needDownload = !st.cached;
+    if (needDownload) handleMediaProgress({ kind: 'audio', percent: 0, phase: 'prepare', url: requestedUrl });
+    const r = await window.api.ensureMedia(requestedUrl, 'audio');
+    if (!isCurrent()) return;
+    if (needDownload) handleMediaProgress({ kind: 'audio', percent: r.ok ? 100 : 0, phase: r.ok ? 'done' : 'error', url: requestedUrl });
+    if (!r.ok) {
+      stopMusicImmediately();
+      toast('背景音樂下載失敗：' + r.error, 4000);
+      return;
+    }
+    const resolvedSrc = normalizeMediaUrl(r.path);
     if (USE_NATIVE_MAC_AUDIO) {
       const nativeResult = await nativeAudioCommand('music', 'load', {
         source: resolvedSrc,
@@ -926,29 +1007,23 @@ async function resolveAndPlayMusic() {
         position: 0,
         volume: cfg.musicVolume
       });
+      if (!isCurrent()) return;
       if (!nativeResult.ok) throw new Error(nativeResult.error || 'macOS 原生音訊播放器無法啟動');
       nativeMusicLoaded = true;
     } else {
       if (normalizeMediaUrl(a.src) !== resolvedSrc) a.src = resolvedSrc;
       a.volume = cfg.musicVolume;
       await a.play();
+      if (!isCurrent()) return;
     }
+    musicPlaying = true;
+    setMusicSwitchState(true);
+    if (needDownload) toast('背景音樂已準備好，開始播放', 3000);
   } catch (e) {
-    if (!USE_NATIVE_MAC_AUDIO) a.pause();
-    stopNativeMusic();
-    musicDesired = false;
-    setMusicSwitchState(false);
+    if (!isCurrent()) return;
+    stopMusicImmediately();
     toast('播放失敗：' + e.message, 3000);
-    return;
   }
-  if (requestToken !== musicRequestToken || !musicDesired || !isMainCover()) {
-    if (!USE_NATIVE_MAC_AUDIO) a.pause();
-    stopNativeMusic();
-    return;
-  }
-  musicPlaying = true;
-  setMusicSwitchState(true);
-  if (needDownload) toast('背景音樂已準備好，開始播放', 3000);
 }
 
 function normalizeMediaUrl(value) {
@@ -991,11 +1066,9 @@ function isMainCover() {
 
 function pauseMusicForFlow() {
   musicResumeOnCover = musicResumeOnCover || musicDesired || musicPlaying;
-  musicRequestToken++;
-  musicDesired = false;
-  setMusicSwitchState(false);
-  if (musicPlaying && !musicFadeTimer) fadeOutMusic();
-  else if (!musicPlaying) stopNativeMusic();
+  if (musicPlaying) {
+    if (!musicFadeTimer) fadeOutMusic();
+  } else stopMusicImmediately();
 }
 
 function resumeMusicOnCover() {
@@ -1067,10 +1140,8 @@ function toggleMusic() {
   }
   if (musicDesired || musicPlaying) {
     musicResumeOnCover = false;
-    musicDesired = false;
-    musicRequestToken++;
-    setMusicSwitchState(false);
     if (musicPlaying) fadeOutMusic();
+    else stopMusicImmediately();
   } else {
     if (!cfg.musicUrl) {
       resolveAndPlayMusic();
@@ -1465,6 +1536,7 @@ function createUtmostPage(data) {
     .filter(Boolean);
   return {
     type: 'utmost',
+    ...(data.label ? { label: data.label } : {}),
     date: String(data.date || systemDateChinese()).trim(),
     title: String(data.title || '竭誠獻上').trim(),
     verse: splitUtmostVerseCitation(data.verse),
@@ -1472,9 +1544,117 @@ function createUtmostPage(data) {
   };
 }
 
+// Measure inside the 405 × 720 projection frame. Keep paragraphs together
+// where possible, carrying the reader's paragraph number across page breaks.
+function buildMaterialPages(data) {
+  if (!data.entries) {
+    const page = createUtmostPage(data);
+    if (data.ok && data.body && (!data.label || data.label === '竭誠獻上')) {
+      const readers = window.AssignmentShared.utmostReadingSegments(data.body).filter(reader => reader.active);
+      if (readers.length > 1) page.readers = readers.map(reader => reader.readerLabel);
+      page.stops = readers
+        .filter(reader => reader.ending)
+        .map(reader => ({ paragraph: reader.endParagraph, end: reader.stopOffset,
+          start: reader.stopOffset - reader.ending.length }));
+    }
+    return [page];
+  }
+  const pages = [];
+  const readers = data.entries[0]?.id ? window.AssignmentShared.manualParagraphSegments(
+    data.entries.flatMap(entry => entry.sections.map(section => section.text)).join('\n\n')
+  ) : [];
+  let number = 0;
+  for (const entry of data.entries) {
+    const start = pages.length;
+    for (const section of entry.sections) {
+      const makePage = () => ({
+        type: 'utmost', label: data.label, title: entry.title,
+        verse: splitUtmostVerseCitation(pages.length === start ? entry.verse : ''),
+        manual: !!entry.id, unit: entry.id || [data.date || systemDateChinese(), entry.author].filter(Boolean).join(' · '),
+        section: section.name, paragraphs: [], numbers: [], formats: []
+      });
+      let page = makePage();
+      const finish = () => {
+        pages.push(page);
+        page = makePage();
+      };
+      let format;
+      const fits = text => {
+        renderFlowPageContent({ ...page, paragraphs: [...page.paragraphs, text], numbers: [...page.numbers, number],
+          formats: [...page.formats, format] });
+        return !flowContentOverflows();
+      };
+      const paragraphs = section.text.split(/\n\s*\n+/).filter(Boolean);
+      const formats = paragraphs.map((paragraph, i) => ({
+        reader: readers.find(r => number + i + 1 >= r.startParagraph && number + i + 1 <= r.endParagraph),
+        scripture: section.scripture?.[i] || [], offset: 0, stanza: paragraph.includes('\n')
+      }));
+      for (const [i, paragraph] of paragraphs.entries()) {
+        number++;
+        format = formats[i];
+        // Prefer turning the page at a handoff. Longer readings can still
+        // span pages with the same reader's continuation marker.
+        if (page.paragraphs.length && number === format.reader?.startParagraph && format.reader.count > 1) {
+          const group = paragraphs.slice(i, i + format.reader.count);
+          renderFlowPageContent({ ...page, paragraphs: [...page.paragraphs, ...group],
+            numbers: [...page.numbers, ...group.map((_, j) => number + j)],
+            formats: [...page.formats, ...formats.slice(i, i + group.length)] });
+          if (flowContentOverflows()) finish();
+        }
+        if (page.paragraphs.length && !fits(paragraph)) finish();
+        let rest = paragraph;
+        while (!fits(rest)) {
+          if (!fits(Array.from(rest)[0])) throw new Error('標題或經文過長，請縮短手冊欄位。');
+          const prefix = largestFittingVersePrefix({}, rest, false, verses => fits(verses[0].text));
+          const cut = Math.max(...['。', '！', '？', '；', '，'].map(c => prefix.lastIndexOf(c))) + 1;
+          const length = cut > prefix.length * 0.6 ? cut : prefix.length;
+          page.paragraphs.push(rest.slice(0, length));
+          page.numbers.push(number);
+          page.formats.push(format);
+          format = { ...format, offset: format.offset + length };
+          finish();
+          rest = rest.slice(length);
+          if (!rest) break;
+        }
+        if (rest) {
+          page.paragraphs.push(rest);
+          page.numbers.push(number);
+          page.formats.push(format);
+        }
+      }
+      if (page.paragraphs.length) pages.push(page);
+    }
+    // Keep a short reflection question and its prayer in view together.
+    const [reflection, prayer] = pages.slice(-2);
+    if (pages.length - start >= 2 && reflection.section === '反思' && prayer.section === '禱告') {
+      const combined = {
+        ...reflection, prayerAt: reflection.paragraphs.length,
+        paragraphs: [...reflection.paragraphs, ...prayer.paragraphs],
+        numbers: [...reflection.numbers, ...prayer.numbers]
+      };
+      renderFlowPageContent(combined);
+      if (!flowContentOverflows()) pages.splice(-2, 2, combined);
+    }
+  }
+  return pages.map((page, i) => ({ ...page, progress: (i + 1) + ' / ' + pages.length }));
+}
+
 function createUtmostPageElement(page) {
+  function readerCue(label, continued = false) {
+    const row = document.createElement('div');
+    row.className = 'reader-cue';
+    const [ordinal, range] = label.split('・');
+    const badge = document.createElement('span');
+    badge.className = 'reader-ordinal';
+    badge.textContent = ordinal;
+    const scope = document.createElement('span');
+    scope.textContent = '・' + range + (continued ? '（續）' : '');
+    row.append(badge, scope);
+    return row;
+  }
   const sheet = document.createElement('article');
-  sheet.className = 'utmost-sheet';
+  sheet.className = page.section ? 'utmost-sheet material-sheet' : 'utmost-sheet';
+  if (page.manual) sheet.classList.add('manual-sheet');
   const regularScale = Number.isFinite(page.regularScale) ? Math.max(UTMOST_MIN_REGULAR_SCALE, Math.min(1, page.regularScale)) : 1;
   const extremeScale = Number.isFinite(page.extremeScale) ? Math.max(0.0001, Math.min(1, page.extremeScale)) : 1;
   sheet.style.setProperty('--utmost-scale', String(regularScale));
@@ -1487,18 +1667,31 @@ function createUtmostPageElement(page) {
   heading.className = 'utmost-heading';
   const kicker = document.createElement('div');
   kicker.className = 'utmost-kicker';
-  kicker.textContent = ['《竭誠獻上》', page.date].filter(Boolean).join(' · ');
+  kicker.textContent = ['《' + (page.label || '竭誠獻上') + '》', page.unit || page.date].filter(Boolean).join(' · ');
+  if (page.section) {
+    const progress = document.createElement('span');
+    progress.className = 'material-progress';
+    progress.textContent = page.progress || '';
+    kicker.appendChild(progress);
+  }
   const title = document.createElement('h2');
   title.className = 'utmost-title';
   title.textContent = page.title || '竭誠獻上';
   heading.append(kicker, title);
+  if (page.readers) {
+    const guide = document.createElement('div');
+    guide.className = 'utmost-reader-guide';
+    if (page.readers.length === 2) heading.classList.add('has-reader-pair');
+    for (const label of page.readers) guide.appendChild(readerCue(label));
+    heading.appendChild(guide);
+  }
   sheet.appendChild(heading);
 
   const verseCard = document.createElement('section');
   verseCard.className = 'utmost-verse-card';
   const verseLabel = document.createElement('div');
   verseLabel.className = 'utmost-section-label';
-  verseLabel.textContent = '今日經文';
+  verseLabel.textContent = page.manual ? '經文' : '今日經文';
   const verseText = document.createElement('div');
   verseText.className = 'utmost-verse-text';
   const verse = page.verse && typeof page.verse === 'object'
@@ -1510,6 +1703,15 @@ function createUtmostPageElement(page) {
     ? String(verse.text || '').slice(String(verse.quote || '').length, citationIndex)
     : '';
   quote.textContent = (verse.quote || (verse.citation ? '' : '—')) + citationGap;
+  if (page.manual && !verse.citation) {
+    quote.replaceChildren();
+    for (const ref of verse.text.split(/(?<=、)/)) {
+      const span = document.createElement('span');
+      span.className = 'material-reference';
+      span.textContent = ref;
+      quote.appendChild(span);
+    }
+  }
   verseText.appendChild(quote);
   if (verse.citation) {
     const citation = document.createElement('cite');
@@ -1518,14 +1720,65 @@ function createUtmostPageElement(page) {
     verseText.appendChild(citation);
   }
   verseCard.append(verseLabel, verseText);
-  sheet.appendChild(verseCard);
+  if (verse.text) sheet.appendChild(verseCard);
+  function sectionHeading(name) {
+    const sectionTitle = document.createElement('h3');
+    sectionTitle.className = 'material-section';
+    sectionTitle.textContent = name;
+    return sectionTitle;
+  }
+  if (page.section && !page.manual) sheet.appendChild(sectionHeading(page.section));
 
   const body = document.createElement('section');
   body.className = 'utmost-body';
-  (page.paragraphs || []).forEach((paragraph) => {
+  (page.paragraphs || []).forEach((paragraph, index) => {
     const p = document.createElement('p');
     p.className = 'utmost-paragraph';
-    p.textContent = paragraph;
+    if (index === page.prayerAt) body.appendChild(sectionHeading('禱告'));
+    if (page.numbers) p.dataset.number = page.numbers[index];
+    const format = page.formats?.[index];
+    if (page.manual && format) {
+      const reader = format.reader;
+      if (reader && (index === 0 || page.numbers[index] === reader.startParagraph)) {
+        const continued = format.offset > 0 || page.numbers[index] !== reader.startParagraph;
+        const marker = readerCue(reader.readerLabel, continued);
+        marker.classList.add('scripture-reader');
+        if (continued) marker.classList.add('is-continuation');
+        body.appendChild(marker);
+      }
+      if (format.offset) p.classList.add('is-continuation');
+      if (format.stanza) p.classList.add('manual-stanza');
+      let cursor = 0;
+      for (const [start, end] of format.scripture) {
+        const from = Math.max(0, start - format.offset);
+        const to = Math.min(paragraph.length, end - format.offset);
+        if (from >= to) continue;
+        p.append(paragraph.slice(cursor, from));
+        const scripture = document.createElement('span');
+        scripture.className = 'manual-scripture';
+        const passage = paragraph.slice(from, to);
+        const source = passage.match(/—[^—。！？「」]{1,24}\d$/);
+        if (source) {
+          const cite = document.createElement('cite');
+          cite.textContent = source[0];
+          scripture.append(passage.slice(0, source.index), cite);
+        } else scripture.textContent = passage;
+        p.appendChild(scripture);
+        cursor = to;
+      }
+      p.append(paragraph.slice(cursor));
+    } else if (page.stops?.length) {
+      let cursor = 0;
+      for (const stop of page.stops) {
+        if (stop.paragraph !== index + 1) continue;
+        const cue = document.createElement('span');
+        cue.className = 'utmost-stop';
+        cue.textContent = paragraph.slice(stop.start, stop.end);
+        p.append(paragraph.slice(cursor, stop.start), cue);
+        cursor = stop.end;
+      }
+      p.append(paragraph.slice(cursor));
+    } else p.textContent = paragraph;
     body.appendChild(p);
   });
   sheet.appendChild(body);
@@ -1758,7 +2011,7 @@ function updateFlowPageProgress() {
     info.style.setProperty('--flow-page-progress', `${percentage}%`);
   }
   if (typeof info.setAttribute === 'function') {
-    const section = flowStep === 'utmost' ? '竭誠獻上' : '經文';
+    const section = flowStep === 'utmost' ? (flowPages[flowPageIndex]?.label || '竭誠獻上') : '經文';
     const page = flowPages[flowPageIndex];
     const reader = flowStep === 'scripture' && page && page.readerLabel ? `，${page.readerLabel}` : '';
     info.setAttribute('aria-label', `${section}${reader}，第 ${current} 頁，共 ${total} 頁`);
@@ -1774,10 +2027,11 @@ function renderFlowPage(options) {
   $('flowScreen').style.setProperty('--flow-font-scale', String(flowPageScales[flowPageIndex] || 1));
   renderFlowPageContent(page);
   updateFlowPageProgress();
+  sendStage();
   $('flowPrevPage').disabled = flowPageIndex <= 0 && flowStep !== 'scripture' && flowStep !== 'utmost';
   const isLastPage = flowPageIndex >= flowPages.length - 1;
   const isLastStep = flowStep === FLOW_ORDER[FLOW_ORDER.length - 1];
-  const nextLabel = isLastPage && isLastStep ? '閱讀完畢' : (isLastPage ? '竭誠獻上' : '下一頁');
+  const nextLabel = isLastPage && isLastStep ? '閱讀完畢' : (isLastPage ? materialLabel() : '下一頁');
   const prevLabel = flowPageIndex > 0 ? '上一頁' : (flowStep === 'utmost' ? '回到經文' : '返回敬拜');
   setFlowButtonLabel('flowPrevPage', prevLabel);
   setFlowButtonLabel('flowNextPage', nextLabel);
@@ -1785,13 +2039,13 @@ function renderFlowPage(options) {
   if (revealFooter) revealFlowFooterBrieflyAfterPageRender();
 }
 
-function setFlowContent({ eyebrow, title, meta, pages, scales, revealFooter }) {
+function setFlowContent({ eyebrow, title, meta, pages, scales, revealFooter, pageIndex = 0 }) {
   $('flowEyebrow').textContent = eyebrow;
   $('flowTitle').textContent = title;
   $('flowMeta').textContent = meta || '';
   flowPages = Array.isArray(pages) && pages.length ? pages : [textPage('')];
   flowPageScales = scales || flowPages.map(() => 1);
-  flowPageIndex = 0;
+  flowPageIndex = Math.min(Math.max(0, pageIndex), flowPages.length - 1);
   setFlowVisible(true);
   renderFlowPage({ revealFooter });
 }
@@ -1910,20 +2164,27 @@ function invalidateScriptureData() {
   cachedBibleKey = '';
   scriptureRequest = null;
   scriptureRequestToken++;
+  lastDailyRefreshOkDateKey = '';
 }
 
-function invalidateUtmostData() {
-  cachedUtmost = null;
-  cachedUtmostDateKey = '';
+function readingKey(step) {
+  const date = appDateKey();
+  if (step === 'scripture') return `${date}/${scriptureRefKey()}`;
+  const units = cachedUtmost?.entries?.map(entry => entry.id).join(',') || '';
+  return `${date}/${cachedUtmost?.label || '竭誠獻上'}/${units}`;
 }
 
-async function ensureScriptureData() {
+function readingContent(data) {
+  return JSON.stringify([data.ok, data.title, data.body, data.date, data.verse, data.label, data.entries]);
+}
+
+async function ensureScriptureData(forceRefresh = false) {
   if (!scriptureIsCurrent()) {
     return { ok: false, title: `${systemDateMD()} 經文待更新`, body: '尚未取得這一天的讀經進度，請確認排程後更新。' };
   }
   const ref = currentRefPayload();
-  const key = scriptureRefKey(ref);
-  if (cachedBible && cachedBibleKey === key) return cachedBible;
+  const key = readingKey('scripture');
+  if (!forceRefresh && cachedBible && cachedBible.ok && cachedBibleKey === key) return cachedBible;
   if (scriptureRequest && scriptureRequest.key === key) return scriptureRequest.promise;
 
   const requestToken = scriptureRequestToken;
@@ -1931,10 +2192,15 @@ async function ensureScriptureData() {
     let result;
     try { result = await window.api.biblePassage(ref); }
     catch (e) { result = { ok: false, error: e.message }; }
-    if (requestToken !== scriptureRequestToken || key !== scriptureRefKey()) {
+    if (requestToken !== scriptureRequestToken || key !== readingKey('scripture') || !scriptureIsCurrent()) {
       return ensureScriptureData();
     }
-    cachedBible = result && result.ok ? result : {
+    scriptureRefreshFailed = !result || !result.ok || !!result.stale;
+    if (!result?.ok && cachedBible && cachedBible.ok && cachedBibleKey === key) {
+      cachedBible = { ...cachedBible, stale: true };
+      return cachedBible;
+    }
+    cachedBible = result?.ok ? result : {
       ok: false,
       title: formatScriptureShort(),
       body: '目前無法抓取經文，請稍後再試。\n\n' + ((result && result.error) || '')
@@ -1949,54 +2215,105 @@ async function ensureScriptureData() {
   }
 }
 
-async function ensureUtmostData() {
-  const dateKey = appDateKey();
-  if (cachedUtmost && cachedUtmost.ok && cachedUtmostDateKey === dateKey) return cachedUtmost;
-  invalidateUtmostData();
-  let result;
-  try { result = await window.api.utmostToday(); }
-  catch (e) { result = { ok: false, error: e.message }; }
-  if (dateKey !== appDateKey()) return ensureUtmostData();
-  cachedUtmost = result && result.ok ? result : {
-    ok: false,
-    date: systemDateChinese(),
-    title: '竭誠獻上',
-    verse: '',
-    body: '目前無法抓取竭誠獻上，請稍後再試。\n\n' + ((result && result.error) || '')
+function acceptDevotional(result, dateKey) {
+  utmostRefreshFailed = !result?.ok || !!result.stale;
+  if (!result?.ok && !result?.label && cachedUtmost?.ok && cachedUtmostDateKey === dateKey) {
+    cachedUtmost = { ...cachedUtmost, stale: true };
+    return cachedUtmost;
+  }
+  const oldLabel = materialLabel();
+  cachedUtmost = result?.ok ? result : {
+    ok: false, date: systemDateChinese(), label: result?.label || '靈修教材',
+    title: '教材暫時無法顯示', verse: '', body: '目前無法抓取教材。\n\n' + (result?.error || '請稍後再試。')
   };
   cachedUtmostDateKey = dateKey;
+  const preview = $('materialPreview');
+  if (preview) {
+    const status = cachedUtmost.ok ? cachedUtmost.title : result?.error;
+    preview.textContent = [materialLabel(), status, result?.stale ? '沿用本日內容' : ''].filter(Boolean).join('・');
+  }
+  if (oldLabel !== materialLabel() || cachedUtmost.rest) {
+    applyCover(null);
+    if (flowStep === 'scripture' && flowPageIndex === flowPages.length - 1) setFlowButtonLabel('flowNextPage', materialLabel());
+  }
+  sendStage();
   return cachedUtmost;
+}
+
+function cachedRest() {
+  return cachedUtmostDateKey === appDateKey() && !!cachedUtmost?.rest;
+}
+
+async function receiveDevotional(result) {
+  const dateKey = appDateKey();
+  if (result.dateKey && result.dateKey !== dateKey) return;
+  const data = acceptDevotional(result, dateKey);
+  if (flowStep === 'utmost' && !flowTransitioning && !flowLoading && displayedReading.content !== readingContent(data)) {
+    await showUtmostFlow(flowNavigationToken, { data, revealFooter: false });
+  }
+}
+
+async function ensureUtmostData(forceRefresh = false) {
+  const dateKey = appDateKey();
+  if (!forceRefresh && cachedUtmost && cachedUtmost.ok && cachedUtmostDateKey === dateKey) return cachedUtmost;
+  if (utmostRequest && utmostRequest.dateKey === dateKey) return utmostRequest.promise;
+  const promise = (async () => {
+    let result;
+    try { result = await window.api.utmostToday(); }
+    catch (e) { result = { ok: false, error: e.message }; }
+    if (dateKey !== appDateKey()) return ensureUtmostData();
+    if (result?.dateKey && result.dateKey !== dateKey) result = { ok: false, error: '靈修日期已變更，請更新內容' };
+    return acceptDevotional(result, dateKey);
+  })();
+  utmostRequest = { dateKey, promise };
+  try { return await promise; }
+  finally {
+    if (utmostRequest && utmostRequest.promise === promise) utmostRequest = null;
+  }
 }
 
 async function refreshDailyReadingData(options = {}) {
   const forceRefresh = options && options.forceRefresh === true;
-  if (dailyRefreshInFlight) {
+  while (dailyRefreshInFlight) {
     if (!forceRefresh) return dailyRefreshInFlight;
     await dailyRefreshInFlight.catch(() => {});
   }
   dailyRefreshInFlight = (async () => {
     const dateKey = appDateKey();
-    const refreshVisibleReading = forceRefresh || lastDailyRefreshOkDateKey !== dateKey;
     applyCover(null);
-    invalidateScriptureData();
-    invalidateUtmostData();
     let scheduleOk = true;
     if (cfg.scheduleEnabled && cfg.scheduleUrl) {
       try { scheduleOk = await applySchedule(false, forceRefresh); }
       catch { scheduleOk = false; }
     }
-    const results = await Promise.allSettled([ensureScriptureData(), ensureUtmostData()]);
-    const ok = scheduleOk && results.every((result) => result.status === 'fulfilled' && result.value && result.value.ok);
+    const scriptureKey = readingKey('scripture');
+    const currentSchedule = scriptureIsCurrent();
+    const results = await Promise.allSettled([
+      ensureScriptureData(forceRefresh || scriptureRefreshFailed),
+      ensureUtmostData(forceRefresh || utmostRefreshFailed)
+    ]);
+    if (dateKey !== appDateKey() || scriptureKey !== readingKey('scripture') || currentSchedule !== scriptureIsCurrent()) return false;
+    const ok = scheduleOk && !scriptureRefreshFailed && !utmostRefreshFailed &&
+      results.every((result) => result.status === 'fulfilled' && result.value && result.value.ok);
     lastDailyRefreshDateKey = dateKey;
-    if (ok) lastDailyRefreshOkDateKey = dateKey;
-    if (refreshVisibleReading && dateKey === appDateKey() && !flowLoading && !flowTransitioning) {
-      if (flowStep === 'scripture') await showScriptureFlow(flowNavigationToken);
-      else if (flowStep === 'utmost') await showUtmostFlow(flowNavigationToken);
+    lastDailyRefreshOkDateKey = ok ? dateKey : '';
+    if (isReadingFlowStep(flowStep)) {
+      const result = results[flowStep === 'scripture' ? 0 : 1];
+      const sameReading = displayedReading.key === readingKey(flowStep);
+      if (result.status === 'fulfilled' && (!sameReading || displayedReading.content !== readingContent(result.value))) {
+        if (flowLoading || flowTransitioning) {
+          lastDailyRefreshOkDateKey = '';
+          return ok;
+        }
+        const options = { data: result.value, pageIndex: sameReading ? flowPageIndex : 0, revealFooter: false };
+        if (flowStep === 'scripture') await showScriptureFlow(flowNavigationToken, options);
+        else await showUtmostFlow(flowNavigationToken, options);
+      }
     }
     return ok;
   })();
   try { return await dailyRefreshInFlight; }
-  finally { dailyRefreshInFlight = null; }
+  finally { dailyRefreshInFlight = null; sendStage(); }
 }
 
 function needsDailyReadingRefresh(now = new Date()) {
@@ -2011,7 +2328,7 @@ function refreshDailyReadingDataIfNeeded() {
 }
 
 function scheduleDailyReadingRefresh() {
-  // Align with the minute boundary so an already-open app changes at 17:30.
+  // Align with the selected wall-clock minute.
   setTimeout(() => {
     handleDailyReadingLifecycleWake();
     scheduleDailyReadingRefresh();
@@ -2031,18 +2348,19 @@ async function showScriptureFlow(navigationToken, options) {
   options = options || {};
   if (flowLoading) return;
   flowLoading = true;
-  setFlowContent({ eyebrow: '', title: '載入中...', meta: '', pages: [textPage('正在抓取今天的經文內容...')] });
+  if (!options.data) setFlowContent({ eyebrow: '', title: '載入中...', meta: '', pages: [textPage('正在抓取今天的經文內容...')] });
   try {
-    const data = await ensureScriptureData();
+    const data = options.data || await ensureScriptureData();
     if (navigationToken !== flowNavigationToken) return false;
+    const key = readingKey('scripture');
     const title = data.ok ? formatScriptureBookTitle() : data.title;
-    setFlowContent({
-      eyebrow: '',
-      title,
-      meta: '',
-      pages: [textPage('')]
-    });
+    $('flowTitle').textContent = title;
     if (!await waitForFlowLayout(navigationToken)) return false;
+    if (key !== readingKey('scripture') || (data.ok && !scriptureIsCurrent()) ||
+        (scriptureIsCurrent() && cachedBibleKey === key && cachedBible !== data)) {
+      flowLoading = false;
+      return await showScriptureFlow(navigationToken, { revealFooter: options.revealFooter });
+    }
     const verses = parseScriptureVerses(data.body || '', currentRefPayload());
     const pages = buildScripturePagesByFit(verses, scripturePageFits, currentScriptureSegments());
     if (navigationToken !== flowNavigationToken) return false;
@@ -2052,8 +2370,10 @@ async function showScriptureFlow(navigationToken, options) {
       title,
       meta: '',
       pages,
+      pageIndex: options.pageIndex,
       revealFooter: options.revealFooter
     });
+    displayedReading = { key, content: readingContent(data) };
     return true;
   } finally {
     if (navigationToken === flowNavigationToken) flowLoading = false;
@@ -2066,19 +2386,34 @@ async function showUtmostFlow(navigationToken, options) {
   hideFlowFooterImmediately();
   flowLoading = true;
   $('flowScreen').dataset.step = 'utmost';
-  setFlowContent({
+  if (!options.data) setFlowContent({
     eyebrow: '',
     title: '',
     meta: '',
-    pages: [createUtmostPage({ title: '載入中…', verse: '', body: '正在抓取今天竭誠獻上的內容…' })]
+    pages: [createUtmostPage({ label: '靈修教材', title: '載入中…', verse: '', body: '正在讀取今天的教材…' })]
   });
   try {
-    const data = await ensureUtmostData();
+    const data = options.data || await ensureUtmostData();
     if (navigationToken !== flowNavigationToken) return false;
+    if (data.entries?.some(entry => entry.id)) {
+      const fonts = ['TW-Kai', 'SHSans-Bold', 'SHSans-Heavy'].map(
+        font => document.fonts.load('16px "' + font + '"', '經文'));
+      if (/[a-z]/i.test(data.body || '')) fonts.push(document.fonts.load('700 16px "Manual-Latin"', 'A'));
+      await Promise.allSettled(fonts);
+    }
+    if (data.entries && !await waitForFlowLayout(navigationToken)) return false;
+    $('flowScreen').dataset.material = data.label || '竭誠獻上';
+    let pages;
+    try { pages = buildMaterialPages(data); }
+    catch (error) {
+      pages = [createUtmostPage({ label: data.label, title: '無法排版', body: error.message })];
+    }
     flowLoading = false;
-    setFlowContent({ eyebrow: '', title: '', meta: '', pages: [createUtmostPage(data)], scales: [1], revealFooter: options.revealFooter });
+    setFlowContent({ eyebrow: '', title: '', meta: '', pages, pageIndex: options.pageIndex, revealFooter: options.revealFooter });
+    displayedReading = { key: readingKey('utmost'), content: readingContent(data) };
     const pageRenderToken = flowPageRenderToken;
     if (!await waitForFlowLayout(navigationToken) || pageRenderToken !== flowPageRenderToken) return false;
+    if (data.entries) return true;
     return await fitCurrentFlowPageToScreen(UTMOST_MIN_REGULAR_SCALE, navigationToken, pageRenderToken);
   } finally {
     if (navigationToken === flowNavigationToken) flowLoading = false;
@@ -2101,7 +2436,11 @@ async function goFlowStep(step, options) {
   options = options || {};
   if (flowTransitioning) return false;
   resetUtmostFinishConfirmation();
-  if (flowStep === 'cover' && step !== 'cover') flowReachedUtmost = false;
+  if (flowStep === 'cover' && step !== 'cover') {
+    if (cachedRest() && !trialEdge) { toast('這一天暫停聚會'); return false; }
+    flowReachedUtmost = false;
+  }
+  setLiveStep(step);
   if (isReadingFlowStep(flowStep) || isReadingFlowStep(step)) hideFlowFooterImmediately();
   const navigationToken = ++flowNavigationToken;
   flowTransitioning = true;
@@ -2150,6 +2489,7 @@ async function returnToMainCover() {
   flowLoading = false;
   if (worshipActive) stopWorshipPlayback();
   flowStep = 'cover';
+  setLiveStep('cover');
   setFlowVisible(false);
   try { await window.api.setWindowMode('wide'); }
   finally {
@@ -2224,7 +2564,7 @@ function requestFlowReturnToCover(source = 'button') {
       revealFlowFooter();
       scheduleFlowFooterHide();
       resetUtmostFinishConfirmation();
-      toast(source === 'host' ? '已到竭誠獻上最後一頁' : '按 Esc 返回主畫面，或連按三下右方向鍵關閉軟體', 3000);
+      toast(source === 'host' ? '已到教材最後一頁' : '按 Esc 返回主畫面，或連按三下右方向鍵關閉軟體', 3000);
       return false;
     }
     if (!requestUtmostFinishConfirmation(source)) return false;
@@ -2283,6 +2623,8 @@ function prevFlowPageOrStep(source = 'button') {
 async function startWorship() {
   if (!cfg.worshipUrl) {
     flowStep = 'cover';
+    trialEdge = '';
+    setLiveStep('cover');
     toast('請先設定敬拜影片 YouTube 連結');
     openSettings('media');
     $('inWorshipUrl').focus();
@@ -2291,6 +2633,7 @@ async function startWorship() {
   }
   worshipPlaybackSettings = { ...cfg };
   worshipRangePreview = false;
+  worshipMarkerPreview = null;
   renderWorshipTimeline();
   const requestedUrl = cfg.worshipUrl;
   const requestedQuality = cfg.videoQuality;
@@ -2303,7 +2646,7 @@ async function startWorship() {
   $('wCur').textContent = '0:00';
   $('wDur').textContent = '0:00';
   layer.classList.remove('hidden');
-  $('worshipLoading').textContent = '敬拜影片載入中...';
+  $('worshipLoading').textContent = '敬拜影片載入中…';
   $('worshipLoading').classList.remove('hidden');
   $('btnWorship').classList.add('hidden');
   $('btnBack').classList.remove('hidden');
@@ -2355,20 +2698,28 @@ function stopWorshipEnvelope() {
 
 function applyWorshipEnvelope(force = false) {
   const video = $('worshipVideo');
-  if (!worshipActive || !activeWorshipRange || worshipFadeTimer || worshipSeeking) return;
+  if (!worshipActive || !activeWorshipRange || worshipFadeTimer || worshipSeeking || worshipMarkerDrag || worshipMarkerPreview) return;
   worshipEnvelopeVolume = worshipRangePreview ? 1 : window.WorshipShared.envelopeVolume(video.currentTime, activeWorshipRange);
   video.volume = worshipEnvelopeVolume;
   if (USE_NATIVE_MAC_AUDIO && (force || Math.abs(lastNativeEnvelopeVolume - worshipEnvelopeVolume) >= .01)) {
     lastNativeEnvelopeVolume = worshipEnvelopeVolume;
     sendNativeAudio('worship', 'volume', { volume: worshipEnvelopeVolume });
   }
-  if (!video.paused && !worshipRangePreview && video.currentTime >= activeWorshipRange.end && !worshipRangeFinished) {
-    worshipRangeFinished = true;
-    setWorshipPlaybackDesired(false);
-    video.pause();
-    stopNativeWorshipAudio();
-    backToCover({ nextAfterWorship: true });
-  }
+  if (trialEdge && !video.paused && video.currentTime >= trialEnd) return stopTrial();
+  if (!video.paused && video.currentTime >= activeWorshipRange.end && !worshipRangePreview) finishWorshipPlayback(video);
+}
+
+function finishWorshipPlayback(video) {
+  if (trialEdge) { if (video.currentTime >= trialEnd) stopTrial(); return; }
+  if (!worshipActive || !activeWorshipRange || !worshipPlaybackDesired || worshipRangeFinished || worshipSeeking || worshipMarkerDrag) return;
+  if (worshipMarkerPreview || video.seeking || video.currentTime < activeWorshipRange.end) return;
+  worshipRangeFinished = true;
+  worshipTransportToken++;
+  setWorshipPlaybackDesired(false);
+  video.pause();
+  stopNativeWorshipAudio();
+  setWorshipPlayState(false);
+  if (!worshipRangePreview) backToCover({ nextAfterWorship: true });
 }
 
 // Wait for metadata before seeking, then start native audio at the same clip position.
@@ -2385,28 +2736,33 @@ function playWorshipVideo(src, audioSrc, retried, requestToken = worshipRequestT
   video.pause();
   stopNativeWorshipAudio();
   video.muted = USE_NATIVE_MAC_AUDIO;
+  const transportToken = worshipTransportToken;
+  const isCurrent = () => requestToken === worshipRequestToken && transportToken === worshipTransportToken && worshipActive;
   return loadWorshipMetadata(video, src).then(async () => {
-    if (requestToken !== worshipRequestToken || !worshipActive) return;
+    if (!isCurrent()) return;
     activeWorshipRange = window.WorshipShared.playbackRange(worshipPlaybackSettings || cfg, video.duration);
     renderWorshipTimeline();
+    if (trialEdge) return listenTrial(trialEdge);
     video.currentTime = activeWorshipRange.start;
     worshipEnvelopeVolume = window.WorshipShared.envelopeVolume(activeWorshipRange.start, activeWorshipRange);
     video.volume = worshipEnvelopeVolume;
     lastNativeEnvelopeVolume = worshipEnvelopeVolume;
+    worshipEnvelopeTimer = setInterval(applyWorshipEnvelope, 50);
     setWorshipPlaybackDesired(true);
     const [, nativeResult] = await Promise.all([video.play(), loadNativeWorshipAudio(activeWorshipRange.start, true)]);
-    if (requestToken !== worshipRequestToken || !worshipActive) return;
+    if (!isCurrent()) return;
     if (!nativeResult.ok) throw new Error(nativeResult.error || 'macOS 原生音訊播放器無法啟動');
-    worshipEnvelopeTimer = setInterval(applyWorshipEnvelope, 50);
     $('worshipLoading').classList.add('hidden');
   }).catch((error) => {
-    if (requestToken !== worshipRequestToken || !worshipActive) return;
+    if (!isCurrent()) return;
     setWorshipPlaybackDesired(false);
     video.pause();
     setWorshipPlayState(false);
     stopNativeWorshipAudio();
     if (!retried) {
-      worshipPlayRetryTimer = setTimeout(() => playWorshipVideo(src, audioSrc, true, requestToken), 300);
+      worshipPlayRetryTimer = setTimeout(() => {
+        if (isCurrent()) playWorshipVideo(src, audioSrc, true, requestToken);
+      }, 300);
       return;
     }
     $('worshipLoading').textContent = `${error.message}；請檢查起訖時間或按播放鍵重試`;
@@ -2419,6 +2775,7 @@ async function loadNativeWorshipAudio(position = 0, autoplay = true) {
   if (!USE_NATIVE_MAC_AUDIO) return { ok: true, native: false };
   if (!currentWorshipAudioSrc) return { ok: false, error: '找不到敬拜音訊檔案' };
   const pendingPosition = Math.max(0, Number(position) || 0);
+  const transportToken = worshipTransportToken;
   worshipNativeAudioLoadInFlightPosition = pendingPosition;
   try {
     const result = await nativeAudioCommand('worship', 'load', {
@@ -2428,7 +2785,7 @@ async function loadNativeWorshipAudio(position = 0, autoplay = true) {
       position,
       volume: activeWorshipRange && !worshipRangePreview ? window.WorshipShared.envelopeVolume(position, activeWorshipRange) : 1
     });
-    if (result && result.ok) markWorshipNativeAudioLoaded(position);
+    if (result && result.ok && transportToken === worshipTransportToken) markWorshipNativeAudioLoaded(position);
     return result;
   } finally {
     if (worshipNativeAudioLoadInFlightPosition === pendingPosition) {
@@ -2465,16 +2822,46 @@ function fadeOutWorship(video) {
   }, 40);
 }
 
-async function toggleWorshipPlayback() {
+function stopTrial() {
+  const edge = trialEdge;
+  trialEdge = '';
+  pauseForWorshipRangeEdit();
+  worshipMarkerPreview = edge;
+  setWorshipPlayState(false);
+  renderWorshipTimeline();
+  showToolbar();
+}
+
+async function listenTrial(edge) {
+  if (!activeWorshipRange || worshipMarkerDrag) return;
   const video = $('worshipVideo');
+  pauseForWorshipRangeEdit();
+  trialEdge = edge;
+  const { start, end } = activeWorshipRange;
+  trialEnd = edge === 'in' ? Math.min(end, start + 5) : end;
+  worshipMarkerPreview = null;
+  worshipRangePreview = false;
+  video.currentTime = edge === 'in' ? start : Math.max(start, end - 10);
+  renderWorshipTimeline();
+  try { await resumeWorshipPlayback(video); }
+  catch (error) { stopTrial(); toast('試聽失敗，' + error.message); }
+}
+
+async function toggleWorshipPlayback() {
+  if (trialEdge && activeWorshipRange) { stopTrial(); return; }
+  const video = $('worshipVideo');
+  if (worshipMarkerDrag || !worshipActive || worshipMetadataCancel || !currentWorshipAudioSrc) return;
+  resetWorshipSeekState();
   if (!video.paused && !worshipFadeTimer) {
     fadeOutWorship(video);
     return;
   }
+  const transportToken = worshipTransportToken;
   try {
     await resumeWorshipPlayback(video);
-    $('worshipLoading').classList.add('hidden');
+    if (transportToken === worshipTransportToken) $('worshipLoading').classList.add('hidden');
   } catch (error) {
+    if (transportToken !== worshipTransportToken) return;
     $('worshipLoading').textContent = '播放失敗，請稍後再試';
     $('worshipLoading').classList.remove('hidden');
     toast('影片播放失敗：' + error.message, 3200);
@@ -2484,16 +2871,26 @@ async function toggleWorshipPlayback() {
 async function resumeWorshipPlayback(video) {
   cancelWorshipFade();
   if (!activeWorshipRange && Number.isFinite(video.duration)) activeWorshipRange = window.WorshipShared.playbackRange(worshipPlaybackSettings || cfg, video.duration);
-  if (activeWorshipRange && !worshipRangePreview && (video.currentTime >= activeWorshipRange.end || video.currentTime < activeWorshipRange.start)) video.currentTime = activeWorshipRange.start;
+  const fromMarker = worshipMarkerPreview;
+  worshipMarkerPreview = null;
+  if (activeWorshipRange && (fromMarker || video.currentTime >= video.duration || !worshipRangePreview &&
+      (video.currentTime >= activeWorshipRange.end || video.currentTime < activeWorshipRange.start))) {
+    video.currentTime = activeWorshipRange.start;
+    worshipRangePreview = false;
+    renderWorshipTimeline();
+  }
   worshipRangeFinished = false;
   applyWorshipEnvelope(true);
   if (!worshipEnvelopeTimer) worshipEnvelopeTimer = setInterval(applyWorshipEnvelope, 50);
+  const transportToken = worshipTransportToken;
   setWorshipPlaybackDesired(true);
   try {
     await video.play();
+    if (transportToken !== worshipTransportToken) return;
     const nativeResult = await loadNativeWorshipAudio(video.currentTime || 0, true);
     if (!nativeResult.ok) throw new Error(nativeResult.error || 'macOS 原生音訊播放器無法播放');
   } catch (error) {
+    if (transportToken !== worshipTransportToken) return;
     setWorshipPlaybackDesired(false);
     video.pause();
     stopNativeWorshipAudio();
@@ -2502,7 +2899,9 @@ async function resumeWorshipPlayback(video) {
 }
 
 function stopWorshipPlayback() {
+  trialEdge = '';
   worshipMarkerDrag = null;
+  worshipMarkerPreview = null;
   worshipRangePreview = false;
   stopWorshipEnvelope();
   if (worshipMetadataCancel) worshipMetadataCancel();
@@ -2665,6 +3064,7 @@ function handleFlowArrowNavigation(event, source = 'keyboard') {
     return true;
   }
   if (event.key === 'ArrowRight' && worshipActive) {
+    if (trialEdge || worshipMarkerDrag || isEditableFlowNavigationTarget(event.target)) return false;
     event.preventDefault();
     backToCover({ nextAfterWorship: true });
     return true;
@@ -2688,15 +3088,16 @@ function handleFlowArrowNavigation(event, source = 'keyboard') {
 }
 
 function handleSpacePlaybackToggle(event) {
-  if (!event || event.code !== 'Space' || flowStep === 'end') return false;
+  if (!event || event.code !== 'Space' || (!worshipActive && flowStep !== 'cover')) return false;
   if (!$('settingsPanel').classList.contains('hidden')) return false;
   const tag = event.target && event.target.tagName;
+  if (tag === 'BUTTON' && event.target.matches?.(':focus-visible') && event.target.getAttribute('role') !== 'slider') return false;
   if (!worshipActive && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) return false;
   if (worshipActive && tag && (tag === 'TEXTAREA' || tag === 'SELECT')) return false;
   if (worshipActive && tag === 'INPUT' && !isWorshipSeekTarget(event.target)) return false;
 
   event.preventDefault();
-  if (event.repeat) return true;
+  if (event.repeat || worshipMarkerDrag) return true;
   if (worshipActive) toggleWorshipPlayback();
   else toggleMusicPlayPause();
   return true;
@@ -2704,6 +3105,12 @@ function handleSpacePlaybackToggle(event) {
 
 function handleEscapeNavigation(event) {
   if (!event || event.key !== 'Escape' || event.repeat || event.isComposing) return false;
+  if (trialEdge && activeWorshipRange) { event.preventDefault(); stopTrial(); return true; }
+  if (worshipMarkerDrag) {
+    event.preventDefault();
+    cancelWorshipMarkerDrag();
+    return true;
+  }
   if (!$('settingsPanel').classList.contains('hidden')) {
     closeSettings();
     return true;
@@ -2863,7 +3270,7 @@ function showToolbar() {
   hideTimer = setTimeout(() => {
     hideTimer = null;
     if (!$('settingsPanel').classList.contains('hidden')) return;
-    if (!worshipActive && mainToolbarHovered) return;
+    if (!worshipActive && (mainToolbarHovered || cfg?.pinToolbar)) return;
     if (worshipActive && (worshipControlsHovered || worshipMarkerDrag)) return;
     $('toolbar').classList.remove('show');
     $('worshipControls').classList.remove('show');
@@ -2913,7 +3320,7 @@ function setWorshipReturnButton(nextToScripture) {
 }
 
 function resetWorshipSeekState() {
-  worshipSeekCommitToken++;
+  worshipTransportToken++;
   clearWorshipSeekPreview();
   worshipSeeking = false;
   worshipSeekResumeAfterCommit = false;
@@ -2927,16 +3334,16 @@ function clearWorshipSeekPreview() {
 
 async function recoverWorshipPlayback(reason = '') {
   clearWorshipPlaybackRecovery();
-  if (!USE_NATIVE_MAC_AUDIO || !worshipActive || !worshipPlaybackDesired || !currentWorshipAudioSrc) return false;
+  if (!USE_NATIVE_MAC_AUDIO || !worshipActive || !worshipPlaybackDesired || worshipSeeking || !currentWorshipAudioSrc) return false;
   if (worshipPlaybackRecoveryInFlight) return true;
   worshipPlaybackRecoveryInFlight = true;
-  const recoveryToken = worshipRequestToken;
+  const recoveryToken = worshipTransportToken;
   try {
     const video = $('worshipVideo');
-    if (!video) return false;
+    if (!video || video.ended) return false;
     if (video.paused) await video.play();
     if (
-      recoveryToken !== worshipRequestToken ||
+      recoveryToken !== worshipTransportToken ||
       !worshipActive ||
       !worshipPlaybackDesired ||
       worshipSeeking
@@ -2946,6 +3353,7 @@ async function recoverWorshipPlayback(reason = '') {
       const nativeResult = await loadNativeWorshipAudio(position, true);
       if (!nativeResult.ok) throw new Error(nativeResult.error || 'macOS 原生音訊播放器無法播放');
     }
+    if (recoveryToken !== worshipTransportToken || !worshipPlaybackDesired) return false;
     if (reason && window && window.console && typeof window.console.debug === 'function') {
       window.console.debug('[worship-audio] recovered playback after ' + reason);
     }
@@ -2975,114 +3383,155 @@ function handleWorshipPlaybackLifecycleWake() {
 function renderWorshipTimeline() {
   const video = $('worshipVideo');
   const duration = video.duration;
-  const ready = Number.isFinite(duration) && duration >= 1;
-  const range = ready ? (activeWorshipRange || { start: 0, end: duration }) : { start: 0, end: 0 };
+  const ready = !!activeWorshipRange && Number.isFinite(duration) && duration > 0;
+  $('wSeek').disabled = !ready;
+  const range = ready ? activeWorshipRange : { start: 0, end: 0 };
   for (const [id, time] of [['wMarkIn', range.start], ['wMarkOut', range.end]]) {
     const marker = $(id);
-    marker.disabled = !ready;
-    marker.style.left = `${ready ? time / duration * 100 : id === 'wMarkOut' ? 100 : 0}%`;
-    marker.setAttribute('aria-valuemax', String(ready ? Math.floor(duration) : 0));
-    marker.setAttribute('aria-valuenow', String(Math.round(time)));
+    marker.disabled = !ready || duration < 1;
+    const isIn = id === 'wMarkIn';
+    marker.classList.toggle('previewing', worshipMarkerPreview === (isIn ? 'in' : 'out'));
+    marker.style.left = `${ready ? time / duration * 100 : isIn ? 0 : 100}%`;
+    marker.setAttribute('aria-valuemin', String(ready && !isIn ? Math.min(range.start + 1, duration) : 0));
+    const maximum = isIn ? Math.max(range.start, Math.floor(range.end - 1)) : duration;
+    marker.setAttribute('aria-valuemax', String(ready ? maximum : 0));
+    marker.setAttribute('aria-valuenow', String(time));
     marker.setAttribute('aria-valuetext', fmtTime(time));
-    marker.title = `${id === 'wMarkIn' ? '起點 I' : '終點 O'} ${fmtTime(time)}・拖曳調整`;
+    marker.title = `${isIn ? '起點 IN' : '終點 OUT'} ${fmtTime(time)}・拖曳或用方向鍵微調`;
   }
   $('wRangeSelection').style.left = `${ready ? range.start / duration * 100 : 0}%`;
   $('wRangeSelection').style.width = `${ready ? (range.end - range.start) / duration * 100 : 100}%`;
-  $('wRangeLabel').textContent = ready ? `播放範圍 ${fmtTime(range.start)} – ${fmtTime(range.end)}` : '播放範圍：載入中';
-  $('wPreviewHint').textContent = worshipRangePreview ? '範圍外預覽' : '';
+  $('wRangeLabel').textContent = ready ? `播放範圍 ${fmtTime(range.start)} – ${fmtTime(range.end)}` : '播放範圍載入中…';
+  $('wSeek').setAttribute('aria-valuetext', ready ? fmtTime(video.currentTime) : '尚未載入');
+  for (const id of ['wTryIn', 'wTryOut']) {
+    $(id).disabled = !ready;
+    $(id).setAttribute('aria-pressed', String(trialEdge === (id === 'wTryIn' ? 'in' : 'out')));
+  }
+  const hint = trialEdge ? '試聽中' : worshipMarkerPreview
+    ? (worshipMarkerDrag ? '拖曳預覽 · Esc 取消' : '已暫停 · 從 IN 播放')
+    : worshipRangePreview ? '範圍外預覽' : '';
+  if ($('wPreviewHint').textContent !== hint) $('wPreviewHint').textContent = hint;
   publishWorshipPlayback();
 }
 
 function publishWorshipPlayback() {
   const video = $('worshipVideo');
+  const marker = activeWorshipRange && worshipMarkerPreview;
+  const position = marker ? (marker === 'in' ? activeWorshipRange.start : activeWorshipRange.end) : video.currentTime;
   window.api.publishWorshipPlayback({
     active: worshipActive,
-    position: Number.isFinite(video.currentTime) ? video.currentTime : null,
+    position: Number.isFinite(position) ? position : null,
     duration: Number.isFinite(video.duration) ? video.duration : null,
-    end: activeWorshipRange ? activeWorshipRange.end : null,
+    end: trialEdge && trialEnd ? trialEnd : activeWorshipRange ? activeWorshipRange.end : null,
+    ...(marker && { marker }),
     paused: video.paused || video.seeking || video.readyState < 3,
-    preview: worshipRangePreview
+    ...(trialEdge && { trial: trialEdge }),
+    preview: worshipRangePreview || !!trialEdge
   });
 }
 
 function pauseForWorshipRangeEdit() {
+  trialEdge = '';
   setWorshipPlaybackDesired(false);
   $('worshipVideo').pause();
   stopNativeWorshipAudio();
   cancelWorshipFade();
   resetWorshipSeekState();
+  $('worshipLoading').classList.add('hidden');
 }
 
 function saveWorshipRange() {
-  fillWorshipTime('worshipStart', cfg.worshipStartSeconds || null);
-  fillWorshipTime('worshipEnd', cfg.worshipEndSeconds);
-  clearTimeout(worshipRangeSaveTimer);
-  worshipRangeSaveTimer = setTimeout(() => {
-    worshipRangeSaveTimer = null;
-    window.api.setConfig({ ...cfg }).catch((error) => toast('播放範圍儲存失敗：' + error.message, 3000));
-  }, 200);
+  const { worshipStartSeconds, worshipEndSeconds } = worshipPlaybackSettings;
+  if (!sameWorshipUrl(cfg.worshipUrl, worshipPlaybackSettings.worshipUrl)) return;
+  Object.assign(cfg, { worshipStartSeconds, worshipEndSeconds });
+  fillWorshipTime('worshipStart', worshipStartSeconds || null);
+  fillWorshipTime('worshipEnd', worshipEndSeconds);
+  window.api.setConfig({ ...cfg }).catch((error) => toast('播放範圍儲存失敗：' + error.message, 3000));
 }
 
-function setWorshipMarker(edge, position, save = true) {
+function showWorshipEditPosition(video, position) {
+  if (video.currentTime !== position) video.currentTime = position;
+  $('wCur').textContent = fmtTime(position);
+  $('wSeek').value = String(position / video.duration * 1000);
+  renderWorshipTimeline();
+}
+
+function setWorshipMarker(edge, position) {
   const video = $('worshipVideo');
-  if (!worshipActive || !activeWorshipRange || !sameWorshipUrl(cfg.worshipUrl, worshipPlaybackSettings.worshipUrl)) return false;
   const next = window.WorshipShared.moveMarker(worshipPlaybackSettings, video.duration, edge, position);
-  if (!next) return false;
-  Object.assign(cfg, next);
+  if (!next) return;
+  if (worshipMarkerPreview === edge && next.worshipStartSeconds === worshipPlaybackSettings.worshipStartSeconds &&
+      next.worshipEndSeconds === worshipPlaybackSettings.worshipEndSeconds) return;
+  worshipMarkerPreview = edge;
   Object.assign(worshipPlaybackSettings, next);
   activeWorshipRange = window.WorshipShared.playbackRange(worshipPlaybackSettings, video.duration);
   worshipRangeFinished = false;
-  worshipRangePreview = video.currentTime < activeWorshipRange.start || video.currentTime >= activeWorshipRange.end;
-  renderWorshipTimeline();
-  if (save) saveWorshipRange();
-  return true;
+  worshipRangePreview = false;
+  showWorshipEditPosition(video, edge === 'in' ? activeWorshipRange.start : activeWorshipRange.end);
+}
+
+function cancelWorshipMarkerDrag() {
+  if (!worshipMarkerDrag) return;
+  const { id, pointerId, settings, position, preview, previousMarker } = worshipMarkerDrag;
+  worshipMarkerDrag = null;
+  worshipMarkerPreview = previousMarker;
+  const marker = $(id);
+  if (marker.hasPointerCapture(pointerId)) marker.releasePointerCapture(pointerId);
+  const video = $('worshipVideo');
+  worshipPlaybackSettings = settings;
+  activeWorshipRange = window.WorshipShared.playbackRange(settings, video.duration);
+  worshipRangePreview = preview;
+  showWorshipEditPosition(video, position);
+  showToolbar();
 }
 
 function setupWorshipRangeEditing() {
   const video = $('worshipVideo');
   const track = $('wTimelineTrack');
+  const canEdit = () => worshipActive && activeWorshipRange && video.duration >= 1 &&
+    !worshipMarkerDrag && sameWorshipUrl(cfg.worshipUrl, worshipPlaybackSettings.worshipUrl);
   for (const [id, edge] of [['wMarkIn', 'in'], ['wMarkOut', 'out']]) {
     const marker = $(id);
+    const ownsDrag = (event) => worshipMarkerDrag?.id === id && worshipMarkerDrag.pointerId === event.pointerId;
+    const markerTime = () => edge === 'in' ? activeWorshipRange.start : activeWorshipRange.end;
     const dragTo = (event) => {
-      const rect = track.getBoundingClientRect();
-      if (!rect.width) return;
-      if (setWorshipMarker(edge, (event.clientX - rect.left) / rect.width * video.duration, false)) {
-        video.currentTime = edge === 'in' ? activeWorshipRange.start : activeWorshipRange.end;
-        $('wCur').textContent = fmtTime(video.currentTime);
-        $('wSeek').value = String(video.currentTime / video.duration * 1000);
-        worshipRangePreview = video.currentTime >= activeWorshipRange.end;
-        renderWorshipTimeline();
-      }
+      const { startX, startTime, trackWidth } = worshipMarkerDrag;
+      const secondsMoved = (event.clientX - startX) / trackWidth * video.duration;
+      setWorshipMarker(edge, startTime + secondsMoved);
     };
     marker.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || !activeWorshipRange) return;
+      if (event.button !== 0 || !canEdit()) return;
+      const trackWidth = track.getBoundingClientRect().width;
+      if (!trackWidth) return;
       event.preventDefault();
       event.stopPropagation();
+      worshipMarkerDrag = {
+        id, pointerId: event.pointerId, settings: { ...worshipPlaybackSettings },
+        position: video.currentTime, preview: worshipRangePreview, previousMarker: worshipMarkerPreview,
+        startX: event.clientX, startTime: markerTime(), trackWidth
+      };
+      worshipMarkerPreview = edge;
       pauseForWorshipRangeEdit();
-      worshipMarkerDrag = { id, pointerId: event.pointerId, previous: { worshipStartSeconds: cfg.worshipStartSeconds, worshipEndSeconds: cfg.worshipEndSeconds } };
-      marker.setPointerCapture(event.pointerId);
+      try { marker.setPointerCapture(event.pointerId); }
+      catch { cancelWorshipMarkerDrag(); return; }
       marker.focus();
-      dragTo(event);
+      worshipRangePreview = false;
+      showWorshipEditPosition(video, markerTime());
     });
     marker.addEventListener('pointermove', (event) => {
-      if (worshipMarkerDrag?.id === id && worshipMarkerDrag.pointerId === event.pointerId) dragTo(event);
+      if (ownsDrag(event)) dragTo(event);
     });
     marker.addEventListener('pointerup', (event) => {
-      if (worshipMarkerDrag?.id !== id || worshipMarkerDrag.pointerId !== event.pointerId) return;
+      if (!ownsDrag(event)) return;
       dragTo(event);
       worshipMarkerDrag = null;
-      marker.releasePointerCapture(event.pointerId);
+      if (marker.hasPointerCapture(event.pointerId)) marker.releasePointerCapture(event.pointerId);
+      renderWorshipTimeline();
       saveWorshipRange();
       showToolbar();
     });
-    const cancelDrag = () => {
-      if (worshipMarkerDrag?.id !== id) return;
-      Object.assign(cfg, worshipMarkerDrag.previous);
-      Object.assign(worshipPlaybackSettings, worshipMarkerDrag.previous);
-      worshipMarkerDrag = null;
-      activeWorshipRange = window.WorshipShared.playbackRange(worshipPlaybackSettings, video.duration);
-      worshipRangePreview = video.currentTime < activeWorshipRange.start || video.currentTime >= activeWorshipRange.end;
-      renderWorshipTimeline();
+    const cancelDrag = (event) => {
+      if (ownsDrag(event)) cancelWorshipMarkerDrag();
     };
     marker.addEventListener('pointercancel', cancelDrag);
     marker.addEventListener('lostpointercapture', cancelDrag);
@@ -3090,28 +3539,27 @@ function setupWorshipRangeEditing() {
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
+      if (!canEdit()) return;
       pauseForWorshipRangeEdit();
-      const current = edge === 'in' ? activeWorshipRange.start : activeWorshipRange.end;
       const direction = ['ArrowLeft', 'ArrowDown'].includes(event.key) ? -1 : 1;
-      const position = event.key === 'Home' ? 0 : event.key === 'End' ? video.duration : current + direction * (event.shiftKey ? 5 : 1);
+      const position = event.key === 'Home' ? 0 : event.key === 'End' ? video.duration : Math.ceil(markerTime()) + direction * (event.shiftKey ? 5 : 1);
       setWorshipMarker(edge, position);
+      saveWorshipRange();
     });
   }
-  window.addEventListener('blur', () => {
-    if (worshipMarkerDrag) $(worshipMarkerDrag.id).dispatchEvent(new Event('pointercancel'));
-  });
+  window.addEventListener('blur', cancelWorshipMarkerDrag);
   window.addEventListener('keydown', (event) => {
-    if (!worshipActive || event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || !$('settingsPanel').classList.contains('hidden')) return;
+    if (!canEdit() || event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || !$('settingsPanel').classList.contains('hidden')) return;
     const key = event.key.toLowerCase();
     if (key !== 'i' && key !== 'o') return;
     const timelineTarget = ['wSeek', 'wMarkIn', 'wMarkOut'].includes(event.target?.id);
     if (!timelineTarget && isEditableFlowNavigationTarget(event.target)) return;
     event.preventDefault();
     pauseForWorshipRangeEdit();
-    if (setWorshipMarker(key === 'i' ? 'in' : 'out', video.currentTime)) {
-      showToolbar();
-      toast(`${key === 'i' ? '起點' : '終點'}設為 ${fmtTime(key === 'i' ? activeWorshipRange.start : activeWorshipRange.end)}，已暫停`, 2200);
-    }
+    setWorshipMarker(key === 'i' ? 'in' : 'out', video.currentTime);
+    saveWorshipRange();
+    showToolbar();
+    toast(`${key === 'i' ? '起點' : '終點'}設為 ${fmtTime(key === 'i' ? activeWorshipRange.start : activeWorshipRange.end)}，已暫停`, 2200);
   });
 }
 
@@ -3122,7 +3570,9 @@ function worshipSeekPosition(video, seek) {
 }
 
 function beginWorshipSeek(video) {
-  if (!worshipActive || !video) return false;
+  if (trialEdge) stopTrial();
+  if (!worshipActive || worshipMarkerDrag || !video) return false;
+  worshipTransportToken++;
   if (worshipFadeTimer) {
     video.pause();
     stopNativeWorshipAudio();
@@ -3142,7 +3592,6 @@ async function runWorshipSeekPreview() {
     !worshipSeekResumeAfterCommit ||
     worshipSeekPreviewPosition === null
   ) return false;
-  const previewToken = worshipSeekCommitToken;
   const position = worshipSeekPreviewPosition;
   worshipSeekPreviewInFlight = true;
   try {
@@ -3154,7 +3603,6 @@ async function runWorshipSeekPreview() {
   } finally {
     worshipSeekPreviewInFlight = false;
     if (
-      previewToken === worshipSeekCommitToken &&
       worshipSeeking &&
       worshipSeekResumeAfterCommit &&
       worshipSeekPreviewPosition !== null &&
@@ -3175,8 +3623,8 @@ function scheduleWorshipSeekPreview(position) {
 
 function updateWorshipSeek(video, seek) {
   const position = worshipSeekPosition(video, seek);
-  if (position === null) return false;
-  beginWorshipSeek(video);
+  if (position === null || !beginWorshipSeek(video)) return false;
+  worshipMarkerPreview = null;
   worshipRangePreview = !!activeWorshipRange && (position < activeWorshipRange.start || position >= activeWorshipRange.end);
   video.currentTime = position;
   renderWorshipTimeline();
@@ -3186,13 +3634,16 @@ function updateWorshipSeek(video, seek) {
 }
 
 async function commitWorshipSeek(video, seek) {
+  if (worshipMarkerDrag) return false;
   const position = worshipSeekPosition(video, seek);
   if (position === null) {
     resetWorshipSeekState();
     return false;
   }
-  const shouldResume = worshipSeekResumeAfterCommit || !video.paused;
-  const commitToken = ++worshipSeekCommitToken;
+  const atEnd = position >= video.duration;
+  worshipMarkerPreview = null;
+  const shouldResume = !atEnd && (worshipSeekResumeAfterCommit || !video.paused);
+  const commitToken = ++worshipTransportToken;
   clearWorshipSeekPreview();
   worshipSeeking = true;
   worshipSeekResumeAfterCommit = shouldResume;
@@ -3210,20 +3661,31 @@ async function commitWorshipSeek(video, seek) {
         stopNativeWorshipAudio();
       }
     }
-    if (shouldResume && video.paused) await video.play();
-    if (commitToken === worshipSeekCommitToken) {
+    if (commitToken !== worshipTransportToken) return false;
+    if (atEnd || video.ended) {
+      // play() at EOF would restart the whole file after a delayed native seek.
+      video.pause();
+      if (shouldResume) {
+        setWorshipPlaybackDesired(false);
+        stopNativeWorshipAudio();
+      }
+    } else if (shouldResume && video.paused) {
+      await video.play();
+    }
+    if (commitToken === worshipTransportToken) {
       $('worshipLoading').classList.add('hidden');
       setWorshipPlayState(shouldResume && !video.paused);
     }
     return true;
   } catch (error) {
+    if (commitToken !== worshipTransportToken) return false;
     setWorshipPlaybackDesired(false);
     video.pause();
     stopNativeWorshipAudio();
     setWorshipPlayState(false);
     throw error;
   } finally {
-    if (commitToken === worshipSeekCommitToken) {
+    if (commitToken === worshipTransportToken) {
       worshipSeeking = false;
       worshipSeekResumeAfterCommit = false;
     }
@@ -3231,6 +3693,18 @@ async function commitWorshipSeek(video, seek) {
 }
 
 function setupWorshipControls() {
+  for (const edge of ['In', 'Out']) {
+    $('wTry' + edge).onclick = () => listenTrial(edge.toLowerCase());
+    $('try' + edge).onclick = () => {
+      collectSettings();
+      if (!cfg.worshipUrl) { $('inWorshipUrl').focus(); toast('請先填寫影片連結'); return; }
+      if ($('settingsSaveHint').classList.contains('has-error') || flowTransitioning) return;
+      closeSettings();
+      if (worshipActive) { listenTrial(edge.toLowerCase()); return; }
+      trialEdge = edge.toLowerCase();
+      goFlowStep('worship');
+    };
+  }
   const v = $('worshipVideo');
   const seek = $('wSeek');
   const controls = $('worshipControls');
@@ -3240,6 +3714,8 @@ function setupWorshipControls() {
   }
   v.addEventListener('loadedmetadata', () => { $('wDur').textContent = fmtTime(v.duration); renderWorshipTimeline(); });
   v.addEventListener('timeupdate', () => {
+    if (worshipMarkerPreview) return;
+    seek.setAttribute('aria-valuetext', fmtTime(v.currentTime));
     if (v.duration > 0 && !worshipSeeking) seek.value = String(Math.max(0, Math.min(1000, v.currentTime / v.duration * 1000)));
     applyWorshipEnvelope();
     $('wCur').textContent = fmtTime(v.currentTime);
@@ -3276,11 +3752,7 @@ function setupWorshipControls() {
     showToolbar();
   });
   v.addEventListener('ended', () => {
-    if (worshipRangeFinished) return;
-    worshipRangeFinished = true;
-    setWorshipPlaybackDesired(false);
-    stopNativeWorshipAudio();
-    backToCover({ nextAfterWorship: true });
+    if (v.ended) finishWorshipPlayback(v);
   });
   seek.addEventListener('pointerdown', () => { beginWorshipSeek(v); });
   seek.addEventListener('keydown', (event) => {
@@ -3293,9 +3765,11 @@ function setupWorshipControls() {
   });
   let seekFinishPromise = null;
   let seekFinishValue = '';
+  let seekFinishToken = 0;
   const finishSeek = () => {
+    if (!worshipSeeking || worshipMarkerDrag) return;
     const requestedValue = String(seek.value);
-    if (seekFinishPromise && seekFinishValue === requestedValue) return seekFinishPromise;
+    if (seekFinishPromise && seekFinishValue === requestedValue && seekFinishToken === worshipTransportToken) return seekFinishPromise;
     seekFinishValue = requestedValue;
     const task = commitWorshipSeek(v, seek).catch((e) => {
       $('worshipLoading').textContent = '播放失敗，請稍後再試';
@@ -3303,6 +3777,7 @@ function setupWorshipControls() {
       toast('影片播放失敗：' + e.message, 3200);
     });
     seekFinishPromise = task;
+    seekFinishToken = worshipTransportToken;
     task.finally(() => {
       if (seekFinishPromise === task) seekFinishPromise = null;
     });
@@ -3310,15 +3785,16 @@ function setupWorshipControls() {
   };
   seek.addEventListener('change', finishSeek);
   seek.addEventListener('pointerup', finishSeek);
-  seek.addEventListener('pointercancel', resetWorshipSeekState);
+  seek.addEventListener('pointercancel', finishSeek);
+  seek.addEventListener('blur', finishSeek);
   seek.addEventListener('keyup', (event) => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
       finishSeek();
     }
   });
   $('wPlay').addEventListener('click', () => toggleWorshipPlayback());
-  back.addEventListener('click', () => backToCover());
-  $('wReturn').addEventListener('click', () => backToCover({ nextAfterWorship: true }));
+  back.addEventListener('click', () => { if (!worshipMarkerDrag) backToCover(); });
+  $('wReturn').addEventListener('click', () => { if (!worshipMarkerDrag) backToCover({ nextAfterWorship: true }); });
   const holdWorshipChrome = () => {
     worshipControlsHovered = true;
     clearTimeout(hideTimer);
@@ -3469,22 +3945,38 @@ function setupSettingsTabs() {
   });
 }
 
+let settingsOpener = null;
+
 function openSettings(tab) {
+  if ($('settingsPanel').classList.contains('hidden')) {
+    settingsOpener = document.activeElement === document.body ? $('btnSettings') : document.activeElement;
+  }
   settingsPointerStartedOutside = false;
   fillSettings();
+  if ($('songs').open) $('songs').dispatchEvent(new Event('refresh-songs'));
+  $('settingsSaveHint').classList.remove('has-error');
+  $('settingsSaveHint').textContent = $('retrySave').hidden ? '變更會自動儲存' : '儲存失敗';
   if (typeof tab === 'string') selectSettingsTab(tab);
   refreshYtDlpStatus();
   $('settingsPanel').classList.remove('hidden');
   $('settingsBackdrop').classList.remove('hidden');
   $('toolbar').classList.add('show');
+  for (const id of ['canvas', 'toolbar', 'updateBanner']) $(id).inert = true;
+  $('settingsPanel').querySelector('[aria-selected="true"]').focus({ preventScroll: true });
   prefillManualWorshipTitle().catch((error) => console.warn('無法讀取敬拜歌名：', error));
 }
 function closeSettings() {
+  if ($('settingsPanel').classList.contains('hidden')) return;
   clearTimeout(ytDlpStatusPollTimer);
   ytDlpStatusPollTimer = null;
   settingsPointerStartedOutside = false;
   $('settingsPanel').classList.add('hidden');
   $('settingsBackdrop').classList.add('hidden');
+  for (const id of ['canvas', 'toolbar', 'updateBanner']) $(id).inert = false;
+  settingsOpener?.focus({ preventScroll: true });
+  settingsOpener = null;
+  if ($('settingsSaveHint').classList.contains('has-error')) toast('無效的敬拜時間未儲存，沿用上次有效設定。', 3500);
+  showToolbar();
 }
 
 let ytDlpStatusPollTimer = null;
@@ -3536,132 +4028,137 @@ function setupAppUpdater() {
   const bannerDownload = $('btnUpdateDownload');
   const bannerDismiss = $('btnUpdateDismiss');
 
-  const openManualUpdate = async (result) => {
-    updateProgress.classList.add('hidden');
-    if (!result || !result.url) {
-      updateMessage.textContent = (result && result.error) || '請到下載頁手動更新';
-      return false;
-    }
-    updateMessage.textContent = '已開啟下載頁，請下載後手動安裝';
-    await window.api.openExternal(result.url);
-    return true;
-  };
+  const isMac = window.api.platform === 'darwin';
+  let phase = 'idle';
+  let restartAfterDownload = false;
+  let newVersion = '';
 
+  function setPhase(next) {
+    phase = next;
+    const ready = next === 'ready' || next === 'installing';
+    updateButton.disabled = next !== 'idle';
+    bannerDownload.disabled = next !== 'idle' && next !== 'ready';
+    installButton.disabled = next !== 'ready';
+    installButton.classList.toggle('hidden', !ready);
+    bannerDownload.textContent = ready ? installButton.textContent : (isMac ? '更新並重啟' : '下載更新');
+    updateProgress.classList.toggle('hidden', next !== 'downloading');
+  }
+
+  function showStatus(message) {
+    updateMessage.textContent = message;
+    bannerText.textContent = message;
+  }
+
+  function showUnavailable(pending = false) {
+    if (phase === 'ready' || phase === 'installing') return;
+    showStatus(pending ? 'Mac 版安裝檔尚未就緒，請稍後再檢查' : '目前已是最新版本');
+    banner.classList.add('hidden');
+  }
+
+  function showDownloaded(version) {
+    if (phase === 'ready' || phase === 'installing') return;
+    setPhase('ready');
+    showStatus(version ? '版本 ' + version + ' 已下載完成' : '更新已下載完成');
+    if (restartAfterDownload && flowStep === 'cover') return;
+    if (flowStep === 'cover') toast('更新已下載完成，可以重新啟動安裝', 5000);
+    else banner.classList.remove('hidden');
+  }
+
+  async function openManualUpdate(result) {
+    if (!result.url) throw new Error(result.error || '請到下載頁手動更新');
+    const opened = await window.api.openExternal(result.url);
+    if (opened && !opened.ok) throw new Error(opened.error || '無法開啟下載頁');
+    showStatus('請將 App 拖到「應用程式」後再開啟，即可使用內建更新。');
+  }
+
+  async function startUpdate(checkFirst) {
+    if (phase !== 'idle') return;
+    setPhase('checking');
+    let version = newVersion;
+    try {
+      if (checkFirst) {
+        updateMessage.textContent = '檢查中…';
+        const result = await window.api.checkAppUpdate();
+        if (!result || !result.ok) throw new Error((result && result.error) || '檢查失敗');
+        if (!result.available) { showUnavailable(result.pending); return; }
+        if (result.manual) { await openManualUpdate(result); return; }
+        version = result.version;
+      }
+      restartAfterDownload = isMac && !checkFirst;
+      if (updatePercent.parentElement) updatePercent.parentElement.style.setProperty('--download', '0%');
+
+      setPhase('downloading');
+      updatePercent.textContent = '0';
+      showStatus('正在下載更新…');
+      const result = await window.api.downloadAppUpdate();
+      if (result && (result.noUpdate || result.available === false)) { showUnavailable(result.pending); return; }
+      if (!result || !result.ok) throw new Error((result && result.error) || '下載失敗');
+      if (result.manual) { await openManualUpdate(result); return; }
+      showDownloaded(version);
+      if (restartAfterDownload && flowStep === 'cover') await installDownloaded();
+    } catch (error) {
+      showStatus('更新失敗：' + error.message);
+    } finally {
+      restartAfterDownload = false;
+      if (phase === 'checking' || phase === 'downloading') setPhase('idle');
+    }
+  }
+
+  function showInstallError(message) {
+    setPhase('ready');
+    showStatus('無法啟動更新安裝：' + message);
+  }
+
+  async function installDownloaded() {
+    if (phase !== 'ready' || flowStep !== 'cover') return;
+    setPhase('installing');
+    showStatus('正在重新啟動以安裝更新…');
+    try {
+      const result = await window.api.quitAndInstall();
+      if (!result || !result.ok) showInstallError((result && result.error) || '未知錯誤');
+    } catch (error) {
+      showInstallError(error.message);
+    }
+  }
+
+  setPhase('idle');
   window.api.appVersion().then((v) => { appVerEl.textContent = v || '--'; })
     .catch(() => { appVerEl.textContent = '--'; });
-
-  updateButton.addEventListener('click', async () => {
-    updateMessage.textContent = '檢查中...';
-    updateButton.disabled = true;
-    try {
-      const r = await window.api.checkAppUpdate();
-      if (r && r.manual) {
-        if (r.available === false) updateMessage.textContent = '目前已是最新版本';
-        else await openManualUpdate(r);
-        return;
-      }
-      if (!r || !r.ok) { updateMessage.textContent = (r && r.error) || '檢查失敗'; return; }
-      if (!r.available) { updateMessage.textContent = '目前已是最新版本'; return; }
-      updateMessage.textContent = '發現新版本 ' + r.version + '，下載中...';
-      updateProgress.classList.remove('hidden');
-      const d = await window.api.downloadAppUpdate();
-      if (d && d.manual) { await openManualUpdate(d); return; }
-      if (!d || !d.ok) {
-        updateProgress.classList.add('hidden');
-        updateMessage.textContent = d && d.noUpdate
-          ? '目前已是最新版本'
-          : '下載失敗：' + ((d && d.error) || '未知錯誤');
-      }
-    } catch (e) {
-      updateProgress.classList.add('hidden');
-      updateMessage.textContent = '更新失敗：' + e.message;
-    } finally {
-      updateButton.disabled = false;
-    }
-  });
-
-  installButton.addEventListener('click', async () => {
-    installButton.disabled = true;
-    const result = await window.api.quitAndInstall();
-    if (!result || !result.ok) {
-      installButton.disabled = false;
-      updateMessage.textContent = '無法啟動更新安裝：' + ((result && result.error) || '未知錯誤');
-    }
-  });
-
-  window.api.onUpdateAvailable((d) => {
-    toast('發現新版本 ' + d.version, 4000);
-    updateMessage.textContent = '發現新版本 ' + d.version;
-  });
-  window.api.onUpdateProgress((d) => {
-    updateProgress.classList.remove('hidden');
-    updatePercent.textContent = Math.round(d.percent || 0);
-  });
-  window.api.onUpdateDownloaded((d) => {
-    updateProgress.classList.add('hidden');
-    updateMessage.textContent = '版本 ' + d.version + ' 已下載完成';
-    installButton.classList.remove('hidden');
-    toast('更新已下載完成，可以重新啟動安裝', 5000);
-  });
-  window.api.onUpdateError((d) => { updateMessage.textContent = '更新錯誤：' + d.error; });
-  window.api.onUpdateNone(() => {
-    updateMessage.textContent = '目前已是最新版本';
-    updateProgress.classList.add('hidden');
-    installButton.classList.add('hidden');
-    banner.classList.add('hidden');
-  });
-
-  const isWin = window.api.platform === 'win32';
-  let newVersionUrl = '';
-  let newVersion = '';
-  let winUpdating = false;
-  let winInstallScheduled = false;
-  window.api.onNewVersion(({ version, url }) => {
-    if (version && version === cfg.skippedVersion) return;
-    newVersion = version || '';
-    newVersionUrl = url;
-    bannerText.textContent = '新版本 v' + version + ' 可下載';
-    bannerDownload.textContent = isWin ? '下載更新' : '前往下載';
-    banner.classList.remove('hidden');
-  });
-  bannerDownload.addEventListener('click', async () => {
-    if (isWin) {
-      winUpdating = true;
-      winInstallScheduled = false;
-      bannerDownload.disabled = true;
-      bannerText.textContent = '下載更新中 0%';
-      const r = await window.api.downloadAppUpdate();
-      if (r && r.manual) {
-        winUpdating = false;
-        bannerDownload.disabled = false;
-        await openManualUpdate(r);
-      } else if (!r || !r.ok) {
-        winUpdating = false;
-        bannerDownload.disabled = false;
-        bannerText.textContent = r && r.noUpdate ? '目前已是最新版本' : '下載失敗，請稍後再試';
-        if (r && r.noUpdate) setTimeout(() => banner.classList.add('hidden'), 1800);
-      }
-    } else if (newVersionUrl) {
-      window.api.openExternal(newVersionUrl);
-    }
-  });
+  updateButton.addEventListener('click', () => startUpdate(true));
+  installButton.addEventListener('click', installDownloaded);
+  bannerDownload.addEventListener('click', () => phase === 'ready' ? installDownloaded() : startUpdate(false));
   bannerDismiss.addEventListener('click', () => {
+    restartAfterDownload = false;
     if (newVersion) {
       cfg.skippedVersion = newVersion;
       window.api.setConfig(cfg);
     }
     banner.classList.add('hidden');
   });
-  window.api.onUpdateProgress((d) => {
-    if (winUpdating) bannerText.textContent = '下載更新中 ' + Math.round(d.percent || 0) + '%';
+
+  window.api.onNewVersion(({ version }) => {
+    if (version && version === cfg.skippedVersion) return;
+    newVersion = version || '';
+    if (phase === 'idle') bannerText.textContent = '新版本 v' + version + ' 可下載';
+    banner.classList.remove('hidden');
   });
-  window.api.onUpdateDownloaded(() => {
-    if (winUpdating && !winInstallScheduled) {
-      winInstallScheduled = true;
-      bannerText.textContent = '下載完成，準備重新啟動...';
-      setTimeout(() => window.api.quitAndInstall(), 900);
-    }
+  window.api.onUpdateAvailable(({ version }) => {
+    if (phase !== 'idle') return;
+    if (flowStep === 'cover') toast('發現新版本 ' + version, 4000);
+    updateMessage.textContent = '發現新版本 ' + version;
   });
+  window.api.onUpdateProgress(({ percent }) => {
+    if (phase !== 'downloading') return;
+    updatePercent.textContent = Math.min(100, Math.max(0, Math.round(percent || 0)));
+    updatePercent.parentElement?.style.setProperty('--download', updatePercent.textContent + '%');
+    bannerText.textContent = '下載更新中 ' + updatePercent.textContent + '%';
+  });
+  window.api.onUpdateDownloaded(({ version }) => showDownloaded(version));
+  window.api.onUpdateError(({ error }) => {
+    if (phase === 'installing') showInstallError(error);
+    else if (phase !== 'ready') showStatus('更新錯誤：' + error);
+  });
+  window.api.onUpdateNone(() => showUnavailable());
 }
 
 // ---------- 媒體快取 ----------
@@ -3677,7 +4174,8 @@ async function refreshCacheSize() {
 function setupCache() {
   refreshCacheSize();
   $('btnCleanCache').addEventListener('click', async () => {
-    $('cacheMsg').textContent = '清理中...';
+    if (!window.confirm('清除目前未使用的媒體快取？再次播放時需要重新下載。')) return;
+    $('cacheMsg').textContent = '清理中…';
     const r = await window.api.cleanCache(0); // 0 表示清除所有未使用的快取。
     $('cacheMsg').textContent = `已移除 ${r.removed} 個檔案，釋放 ${fmtBytes(r.freed)}`;
     refreshCacheSize();
@@ -3690,6 +4188,8 @@ async function init() {
   updateFlowDisplayScale();
   const { cfg: loaded, backgroundUrl } = await window.api.getConfig();
   cfg = loaded;
+  setupSession();
+  window.api.onDevotional?.(receiveDevotional);
   cfg.fillMode = 'blur';
   const scriptureConfigChanged = normalizeScriptureConfig();
   applyCover(backgroundUrl);
@@ -3736,9 +4236,23 @@ async function init() {
     resetWorshipRangeForUrl();
     prepareWorshipTitleDraft($('inWorshipTitle'), $('inWorshipUrl').value);
   });
-  $('btnScheduleNow').addEventListener('click', async () => {
-    const ok = await refreshDailyReadingData({ forceRefresh: true });
-    toast(ok ? '經文與竭誠獻上已更新' : '更新失敗，請稍後再試', ok ? 2600 : 3600);
+  $('btnScheduleNow').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.hasAttribute('aria-busy')) return;
+    const label = button.querySelector('span');
+    button.setAttribute('aria-busy', 'true');
+    label.textContent = '正在更新經文與教材…';
+    try {
+      const ok = await refreshDailyReadingData({ forceRefresh: true });
+      const message = ok ? '經文與靈修教材已更新' : utmostRefreshFailed
+        ? '教材更新失敗，請查看今日教材的提示。' : '教材已更新，讀經進度待確認。';
+      toast(message, ok ? 2600 : 3600);
+    } catch {
+      toast('更新失敗，請稍後再試。', 3600);
+    } finally {
+      button.removeAttribute('aria-busy');
+      label.textContent = '立即更新進度';
+    }
   });
   $('btnZoom').addEventListener('click', () => {
     const launchUrl = zoomLaunchUrl(cfg.zoomUrl);
@@ -3768,7 +4282,11 @@ async function init() {
   });
 
   // 網址輸入完成後更新媒體來源。
-  $('inMusicUrl').addEventListener('change', () => { collectSettings(); if (cfg.musicUrl) resolveAndPlayMusic(); });
+  $('inMusicUrl').addEventListener('change', () => {
+    collectSettings();
+    if (cfg.musicUrl) resolveAndPlayMusic();
+    else stopMusicImmediately();
+  });
   $('inWorshipUrl').addEventListener('change', async () => {
     collectSettings();
     prefetch('video');
@@ -3831,7 +4349,7 @@ async function init() {
   else prefetch('audio');
   setTimeout(() => prefetch('video'), 8000);
 
-  // 啟動後更新每日內容，每日 17:30 自動切到隔天，失敗時每分鐘重試。
+  // 啟動後更新每日內容，依設定時間自動切到隔天，失敗時每分鐘重試。
   setTimeout(() => refreshDailyReadingData().catch(() => {}), 1500);
   scheduleDailyReadingRefresh();
 

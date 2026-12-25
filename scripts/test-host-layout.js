@@ -51,6 +51,7 @@ const readingKeys = [];
 
 async function run() {
   ipcMain.on('host:reading-arrow', (_event, key) => readingKeys.push(key));
+  ipcMain.handle('stage:current', () => null);
   ipcMain.handle('presence:state', () => state);
   ipcMain.handle('presence:refresh', () => { refreshCount += 1; return state; });
   ipcMain.handle('presence:unpair', () => state);
@@ -116,7 +117,7 @@ async function run() {
   assert.equal(initial.setupHidden, true);
   assert.equal(initial.consoleVisible, true);
   assert.equal(initial.scriptureSlots, 3);
-  assert.equal(initial.utmostSlots, 4);
+  assert.equal(initial.utmostSlots, 2);
   assert.equal(initial.sharingName, '今日分享者');
   assert.equal(initial.onlineRows, 4);
   assert.equal(initial.rosterRows, 3);
@@ -127,6 +128,41 @@ async function run() {
   assert.ok(Math.abs(initial.hostScale - expectedHostScale(initial)) < 0.01, 'baseline host scale must follow the actual viewport size');
   assert.ok(initial.bodyScrollWidth <= initial.bodyClientWidth, 'host console overflows horizontally');
 
+  window.webContents.send('devotional:changed', {
+    dateKey: today, ok: true, label: '嚴肅會禱告手冊', title: '下冊第15天、下冊第16天',
+    entries: [{ id: '下冊第15天' }, { id: '下冊第16天' }], body: '甲\n\n乙\n\n丙\n同段第二行\n\n丁\n\n戊'
+  });
+  const manualLabels = await window.webContents.executeJavaScript(`
+    ['utmostServiceTitle','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
+  `);
+  assert.deepEqual(manualLabels, ['嚴肅會・下冊第15天、下冊第16天','今日嚴肅會分享','共 5 段・最多 4 人']);
+  assert.deepEqual(await window.webContents.executeJavaScript(
+    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-opening'), el => el.textContent)"
+  ), ['甲','丙','丁','戊']);
+  assert.deepEqual(await window.webContents.executeJavaScript(
+    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent)"
+  ), ['第 1 位・第 1–2 段','第 2 位・第 3 段','第 3 位・第 4 段','第 4 位・第 5 段']);
+  assert.deepEqual(await window.webContents.executeJavaScript(
+    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-amount'), el => el.textContent)"
+  ), ['2 字','6 字','1 字','1 字']);
+  window.webContents.send('devotional:changed', { ok: true, dateKey: '2000-01-01', label: '靈命日糧' });
+  assert.match(await window.webContents.executeJavaScript("document.getElementById('utmostServiceTitle').textContent"), /嚴肅會/);
+
+  window.webContents.send('devotional:changed', {
+    dateKey: today, ok: true, label: '竭誠獻上', body: '甲'.repeat(120) + '。' + '乙'.repeat(120) + '。\n\n短句。'
+  });
+  const handoff = await window.webContents.executeJavaScript(`({
+    summary: document.getElementById('utmostParagraphSummary').textContent,
+    badges: Array.from(document.querySelectorAll('#utmostAssignments .reader-ordinal'), el => el.textContent),
+    labels: Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent),
+    stop: document.querySelector('#utmostAssignments .assignment-ending')?.textContent,
+    start: document.querySelectorAll('#utmostAssignments .assignment-card')[1].querySelector('.assignment-opening')?.textContent
+  })`);
+  assert.equal(handoff.summary, '共 2 段・2 人朗讀');
+  assert.deepEqual(handoff.badges, ['第 1 位','第 2 位']);
+  assert.deepEqual(handoff.labels, ['第 1 位・第 1 段上半','第 2 位・第 1 段下半至第 2 段']);
+  assert.match(handoff.stop, /甲。」$/);
+  assert.match(handoff.start, /^乙/);
   const refreshBaseline = { refreshCount, scriptureCurrentCount, utmostTodayCount };
   await window.webContents.executeJavaScript(`document.getElementById('refreshButton').click()`);
   await new Promise((resolve) => setTimeout(resolve, 150));
@@ -238,6 +274,37 @@ async function run() {
   assert.match(pools.clock, /\d{2}:\d{2}:\d{2}/);
   const staffLabels = await window.webContents.executeJavaScript(`document.getElementById('consoleView').textContent.includes('全職同工')`);
   assert.equal(staffLabels, false, 'staff classification should not be displayed in the host console');
+  const stage = {
+    date: today, step: 'scripture', locked: today, page: 1, pages: 2, readers: [1,2], paragraphs: [],
+    video: '已備妥', scripture: '約翰一書 1:1–2:6', material: '竭誠獻上', stale: [], warnings: []
+  };
+  window.webContents.send('stage:state', stage);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const results = await window.webContents.executeJavaScript(`(() => {
+    const result = [activeSlots.scripture, $('stageChoices').children.length];
+    $('scriptureSearch').value = '林';
+    $('scriptureSearch').dispatchEvent(new Event('input'));
+    result.push($('scriptureEligibleList').children.length);
+    $('scriptureEligibleList').firstChild.click();
+    $('stageChoices').children[1].click();
+    result.push($('stageChoices').children[1].getAttribute('aria-pressed'));
+    result.push($('stageChoices').children[1].textContent);
+    $('swapPick').click();
+    $('scriptureAssignments').children[0].click();
+    $('scriptureAssignments').children[1].click();
+    result.push(selected.scripture.slice(0,2));
+    $('undoPick').click();
+    result.push(selected.scripture.slice(0,2));
+    $('scriptureAssignments').children[1].querySelector('.clear-assignment').click();
+    $('hostSize').value = '1.24';
+    $('hostSize').dispatchEvent(new Event('change'));
+    result.push(document.body.scrollWidth <= document.body.clientWidth);
+    $('hostSize').value = '1';
+    $('hostSize').dispatchEvent(new Event('change'));
+    return result;
+  })()`);
+  assert.deepEqual(results,[1, 2, 1, 'true', '第 2 位 林平安', ['utmost','reader'], ['reader','utmost'], true]);
+  window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
   const consumedKeys = await window.webContents.executeJavaScript(`(() => {
     const results = [];
     const send = (key, options = {}, target = window) => {
@@ -283,6 +350,16 @@ async function run() {
     }))()`);
     assert.deepEqual(countdown, { hidden: false, text, tone, overflow: false });
   }
+  for (const [marker, position, expected] of [['out', 105, '1:45'], ['in', 8, '0:08']]) {
+    window.webContents.send('host:worship-playback', countdownState({ active: true, position, end: 105, duration: 300, paused: true, marker }));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(await window.webContents.executeJavaScript(`[
+      document.getElementById('hostWorshipCountdown').dataset.tone,
+      document.getElementById('hostWorshipLabel').textContent,
+      document.getElementById('hostWorshipRemaining').textContent,
+      document.body.scrollWidth > document.body.clientWidth
+    ]`), ['normal', marker === 'in' ? '起點預覽 IN' : '終點預覽 OUT', expected, false]);
+  }
   window.webContents.send('host:worship-playback', countdownState({ active: true, position: 85, end: 105, duration: 300, paused: true }));
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(await window.webContents.executeJavaScript(`document.getElementById('hostWorshipRemaining').textContent`), '0:20');
@@ -318,6 +395,12 @@ async function run() {
     }))()`);
     assert.equal(departed.offline, true);
     assert.match(departed.notice, /已離線/);
+    assert.equal(await window.webContents.executeJavaScript(`(() => {
+      document.querySelector('.replace-reader').click();
+      const replaced = selected.scripture[0] !== 'reader';
+      $('undoPick').click();
+      return replaced && selected.scripture[0] === 'reader';
+    })()`), true);
 
     state = {
       ...state,
@@ -338,7 +421,10 @@ async function run() {
 
   const outputPath = process.env.HOST_PREVIEW_OUTPUT;
   if (outputPath) {
-    if (process.env.HOST_PREVIEW_SECTION === 'roster') {
+    if (process.env.HOST_PREVIEW_SECTION === 'stage') {
+      window.webContents.send('stage:state', stage);
+      await new Promise(resolve => setTimeout(resolve, 200));
+    } else if (process.env.HOST_PREVIEW_SECTION === 'roster') {
       await window.webContents.executeJavaScript(`(() => {
         const roster = document.querySelector('.roster-overview');
         roster.open = true;

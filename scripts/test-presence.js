@@ -4,17 +4,176 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
 const test = require('node:test');
+const { once } = require('node:events');
+const vm = require('node:vm');
+const { WebSocketServer } = require('ws');
 const { buildRosterMatcher, deriveRosterPresence, matchRosterMemberIds, normalizeDisplayName } = require('../src/presence-shared');
 const { smartSegmentSizes, scriptureSegments, utmostParagraphSegments } = require('../src/assignment-shared');
 const {
   SCHEDULE_CACHE_TTL_MS,
   PresenceManager,
   createScheduleCacheEntry,
+  validAssignmentStats,
   validScheduleCache
 } = require('../src/presence');
 
 const root = path.join(__dirname, '..');
 const devotionalDate = require('../src/devotional-date');
+
+async function liveService(t, manager, verifyClient) {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient });
+  t.after(async () => {
+    manager.stop();
+    for (const socket of server.clients) socket.terminate();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  await once(server, 'listening');
+  manager.device = { serviceUrl: `http://127.0.0.1:${server.address().port}`, token: 'trial' };
+  manager.stopped = false;
+  return server;
+}
+
+test('backs off after a refused WebSocket handshake and connects when the service returns', async (t) => {
+  const manager = new PresenceManager();
+  const attempts = [];
+  const server = await liveService(t, manager, (_info, reply) => {
+    attempts.push(performance.now());
+    if (attempts.length === 1) reply(false, 503);
+    else reply(true);
+  });
+  const states = [];
+  manager.on('state', (state) => states.push(state));
+  const signal = AbortSignal.timeout(6000);
+  const accepted = once(server, 'connection', { signal });
+  manager.connect();
+  await accepted;
+  if (manager.state.connection !== 'connected') await once(manager.socket, 'open', { signal });
+  assert.ok(states.some((state) => state.connection === 'offline' && /503/.test(state.error)));
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[1] - attempts[0] >= 900);
+  assert.equal(manager.state.connection, 'connected');
+  assert.equal(manager.state.error, '');
+});
+
+test('a refused device token keeps its pairing error and stops automatic reconnects', async (t) => {
+  const manager = new PresenceManager();
+  let attempts = 0;
+  await liveService(t, manager, (_info, reply) => {
+    attempts += 1;
+    reply(false, 401);
+  });
+  manager.connect();
+  await once(manager, 'state', { signal: AbortSignal.timeout(6000) });
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(manager.refreshBootstrap(), /配對已失效/);
+  manager.connect();
+  assert.equal(manager.state.connection, 'error');
+  assert.match(manager.state.error, /重新配對/);
+  assert.equal(manager.socket, null);
+  assert.equal(manager.reconnectTimer, null);
+  assert.equal(attempts, 1);
+});
+
+test('restores readers to their slots even before the daily passage has loaded', () => {
+  const saved = { scripture: ['', 'second', 'third'], utmost: ['', '', '', 'fourth'] };
+  const date = devotionalDate.dateKey();
+  const assignmentStats = validAssignmentStats({ date, currentAssignment: saved });
+  const host = fs.readFileSync(path.join(root, 'src', 'host', 'host.js'), 'utf8');
+  const [pending, loaded] = JSON.parse(vm.runInNewContext(host + `
+    hydrateAssignments(savedState);
+    updateAssignmentSegments(null);
+    const pending = assignmentPayload();
+    updateAssignmentSegments({ startCh: 1, startV: 1, endCh: 1, endV: 13 });
+    JSON.stringify([pending, assignmentPayload()]);
+  `, {
+    window: { PresenceShared: {}, AssignmentShared: require('../src/assignment-shared'), addEventListener() {} },
+    DevotionalDate: devotionalDate, savedState: { assignmentStats }
+  }));
+  assert.deepEqual(pending, { date, ...saved });
+  assert.deepEqual(loaded, { date, ...saved });
+});
+
+test('closing and reopening the host immediately preserves edits across slow saves and refreshes', async (t) => {
+  const manager = new PresenceManager();
+  manager.device = { serviceUrl: 'https://example.test', token: 'trial' };
+  t.mock.method(manager, 'persistCache', async () => {});
+  const responses = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const response = Promise.withResolvers();
+    responses.push({ path: new URL(url).pathname, body: options.body && JSON.parse(options.body), response });
+    return response.promise;
+  });
+  const date = devotionalDate.dateKey();
+  const refresh = manager.refreshBootstrap();
+  const host = fs.readFileSync(path.join(root, 'src', 'host', 'host.js'), 'utf8');
+  const writes = [];
+  const hostApi = {
+    saveAssignments(payload) {
+      const write = manager.saveAssignments(payload);
+      writes.push(write);
+      return write;
+    }
+  };
+  function reopenHost(action, memberId) {
+    return vm.runInNewContext(host + `
+      hydrateAssignments(savedState);
+      renderState = () => {};
+    ` + action, {
+      window: { PresenceShared: {}, AssignmentShared: require('../src/assignment-shared'), hostApi, addEventListener() {} },
+      rememberPick() {}, document: { getElementById: () => ({}) },
+      DevotionalDate: devotionalDate, savedState: manager.publicState(), memberId
+    });
+  }
+  function clickReader(memberId) {
+    reopenHost("chooseCandidate({ target: { closest: () => ({ dataset: { kind: 'scripture', memberId } }) } });", memberId);
+  }
+  clickReader('first');
+  assert.equal(writes.length, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  clickReader('last');
+  assert.equal(writes.length, 2);
+  assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(responses.map((item) => item.path), ['/v1/bootstrap', '/v1/assignments']);
+  function finishSave(index) {
+    const { body, response } = responses[index];
+    response.resolve(Response.json({ ok: true, assignmentStats: { date, currentAssignment: body } }));
+  }
+  finishSave(1);
+  await writes[0];
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(manager.assignmentSaveQueue);
+  assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');
+  assert.equal(responses[2].body.scripture[0], 'last');
+  finishSave(2);
+  await writes[1];
+  await manager.assignmentSaveQueue;
+  assert.equal(manager.assignmentSaveQueue, null);
+  responses[0].response.resolve(Response.json({ ok: true, assignmentStats: { date, currentAssignment: {} } }));
+  await refresh;
+  assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');
+});
+
+test('an unsuccessful assignment is marked unsaved and the next edit can succeed', async (t) => {
+  const manager = new PresenceManager();
+  manager.device = { serviceUrl: 'https://example.test', token: 'trial' };
+  t.mock.method(manager, 'persistCache', async () => {});
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    attempts += 1;
+    if (attempts === 1) return Response.json({ ok: false, error: '服務暫停' }, { status: 503 });
+    const { date, scripture, utmost } = JSON.parse(body);
+    return Response.json({ ok: true, assignmentStats: { date, currentAssignment: { scripture, utmost } } });
+  });
+  const edit = { date: devotionalDate.dateKey(), scripture: ['reader'], utmost: [] };
+  await assert.rejects(manager.saveAssignments(edit), /服務暫停/);
+  assert.match(manager.publicState().assignmentError, /未儲存.*服務暫停/);
+  assert.deepEqual(manager.cachePayload().assignmentStats.currentAssignment.scripture, []);
+  await manager.saveAssignments({ ...edit, utmost: ['', 'second'] });
+  assert.equal(manager.publicState().assignmentError, undefined);
+  assert.deepEqual(manager.cachePayload().assignmentStats.currentAssignment, { scripture: ['reader'], utmost: ['', 'second'] });
+  assert.equal(attempts, 2);
+});
 
 test('switches the devotional date at 17:30 and keeps it through midnight and calendar boundaries', () => {
   for (const [instant, expected] of [

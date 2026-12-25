@@ -145,20 +145,20 @@ async function run() {
       await delay(200);
     }
     assert.equal(state.readyState, 'complete', 'Packaged renderer did not finish loading');
-    assert.match(state.title, /\S/, 'Packaged renderer title is empty');
+    assert.equal(state.title, '投影主畫面｜靈修班主持助手', 'Packaged projection window must use the product name');
     assert.equal(state.hasFlowScreen, true, 'Packaged renderer is missing the reading screen');
     assert.equal(state.hasFlowContent, true, 'Packaged renderer is missing the reading content container');
     assert.equal(state.hasPageControls, true, 'Packaged renderer is missing reading navigation controls');
     assert.equal(state.platformClass, true, 'Packaged renderer initialization did not finish');
     const preparationDates = await evaluate(page, `(() => ({
-      before: appDateKey(new Date('2026-09-22T09:29:59Z')),
-      after: appDateKey(new Date('2026-09-22T09:30:00Z')),
+      before: appDateKey(new Date('2026-09-22T01:59:59Z')),
+      after: appDateKey(new Date('2026-09-22T02:00:00Z')),
       midnight: appDateKey(new Date('2026-09-22T16:00:00Z')),
-      label: systemDateMD(new Date('2026-09-22T09:30:00Z'))
+      label: systemDateMD(new Date('2026-09-22T02:00:00Z'))
     }))()`);
     assert.deepEqual(preparationDates, {
       before: '2026-09-22', after: '2026-09-23', midnight: '2026-09-23', label: '9/23'
-    }, 'Packaged renderer must switch all daily dates at 17:30');
+    }, 'Packaged renderer must switch all daily dates at 10:00');
 
     await evaluate(page, `window.api.publishWorshipPlayback({ active: true, position: 45, end: 100, duration: 300, paused: false })`);
     await evaluate(page, `document.getElementById('btnHost').click()`);
@@ -177,7 +177,7 @@ async function run() {
       await delay(200);
     }
     assert.equal(hostState.readyState, 'complete', 'Packaged host console did not finish loading');
-    assert.match(hostState.title, /主持/, 'Packaged host console title is incorrect');
+    assert.equal(hostState.title, '主持台｜靈修班主持助手', 'Packaged host console title is incorrect');
     assert.equal(hostState.setupVisible, true, 'Fresh packaged host console should show device pairing');
     assert.equal(hostState.hasPrivateLists, true, 'Packaged host console is missing candidate lists');
     const countdown = await evaluate(hostPage, `({
@@ -200,7 +200,7 @@ async function run() {
     await evaluate(page, `window.api.publishWorshipPlayback({ active: false })`);
     await delay(100);
     assert.equal(await evaluate(hostPage, `document.getElementById('hostWorshipCountdown').classList.contains('hidden')`), true);
-    assert.equal(await evaluate(hostPage, `taipeiDateKey(new Date('2026-09-22T09:30:00Z'))`), '2026-09-23',
+    assert.equal(await evaluate(hostPage, `taipeiDateKey(new Date('2026-09-22T02:00:00Z'))`), '2026-09-23',
       'Packaged host must use the same preparation date as the renderer');
     const nameMatches = await evaluate(hostPage, `(() => {
       const matcher = window.PresenceShared.buildRosterMatcher([
@@ -277,10 +277,16 @@ async function run() {
       for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));`);
     assert.equal(child.exitCode, null, 'Down arrows must never quit the app');
     assert.equal(await evaluate(page, `utmostFinishConfirmCount`), 0, 'Down arrows must not arm app exit');
-    await evaluate(page, `for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));`);
-    const quitDeadline = Date.now() + 5000;
-    while (child.exitCode === null && Date.now() < quitDeadline) await delay(50);
+    await evaluate(page, `fillSettings();
+      const readingField = document.getElementById('inReading');
+      readingField.value = '離開前的最後修改';
+      readingField.dispatchEvent(new Event('input'));
+      for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));`);
+    const quitDeadline = Date.now() + 30000;
+    while (child.exitCode === null && child.signalCode === null && Date.now() < quitDeadline) await delay(50);
     assert.equal(child.exitCode, 0, 'Three right-arrow presses on the last Utmost page must quit the app');
+    const savedConfig = JSON.parse(fs.readFileSync(path.join(temporaryRoot, 'config.json'), 'utf8'));
+    assert.equal(savedConfig.readingExtra, '離開前的最後修改', 'Quitting immediately after typing must preserve the final edit');
     console.log(`Packaged Electron smoke passed: ${path.basename(executable)}`);
   } finally {
     stopProcessTree(child);

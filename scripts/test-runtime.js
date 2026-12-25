@@ -91,7 +91,7 @@ function loadFunctions(source, names, globals = {}) {
     String,
     parseInt,
     encodeURIComponent,
-    DevotionalDate: require('../src/devotional-date'),
+    DevotionalDate: { ...require('../src/devotional-date'), configure() {} },
     crypto,
     DownloadProgress: require('../src/download-progress').DownloadProgress,
     flowFooterHovered: false,
@@ -100,6 +100,9 @@ function loadFunctions(source, names, globals = {}) {
     worshipRangeFinished: false,
     worshipRangePreview: false,
     worshipMarkerDrag: null,
+    worshipMarkerPreview: null,
+    pendingSettingsSave: 0, savedCutoff: undefined, cfg: {}, clearEdits() {}, renderConsole() {}, flowStep: 'cover', trialEdge: '', sendStage() {}, setLiveStep() {}, checkVideo() {}, cachedRest: () => false,
+    worshipTransportToken: 0,
     worshipEnvelopeVolume: 1,
     worshipEnvelopeTimer: 1,
     applyWorshipEnvelope() {},
@@ -168,7 +171,7 @@ test('compares real application versions without lexicographic mistakes', () => 
   assert.equal(versionParts('1.2.3.4'), null);
 });
 
-test('starts the Windows updater silently at most once and never on macOS', () => {
+test('starts the Windows updater silently at most once', () => {
   const calls = [];
   const updater = {
     quitAndInstall: (silent, forceRunAfter) => calls.push([silent, forceRunAfter])
@@ -183,17 +186,29 @@ test('starts the Windows updater silently at most once and never on macOS', () =
     }
   );
 
-  assert.deepEqual(plain(requestUpdateInstallation('darwin', updater)), {
-    ok: false,
-    manual: true,
-    error: 'macOS 請從 GitHub Releases 手動安裝更新。'
-  });
   assert.deepEqual(plain(requestUpdateInstallation('win32', updater)), { ok: true });
   assert.deepEqual(plain(requestUpdateInstallation('win32', updater)), { ok: true, alreadyRequested: true });
   assert.deepEqual(calls, [[true, true]]);
 });
 
-test('checks for a Windows update before one deduplicated download', async () => {
+test('macOS uses Squirrel once, with the manual path limited to read-only installs', () => {
+  const calls = [];
+  const process = { platform: 'darwin', execPath: '/Applications/Example.app/Contents/MacOS/Example' };
+  const { requestUpdateInstallation, macNeedsInstallation } = loadFunctions(mainSource,
+    ['requestUpdateInstallation','macNeedsInstallation'], {
+      process, autoUpdater: { quitAndInstall: (...args) => calls.push(args) }, updateInstallRequested: false
+    });
+  assert.equal(macNeedsInstallation(), false);
+  requestUpdateInstallation();
+  requestUpdateInstallation();
+  assert.deepEqual(calls, [[]]);
+  for (const dir of ['/Volumes/Example', '/private/var/folders/foo/AppTranslocation/random/d']) {
+    process.execPath = dir + '/Example.app/Contents/MacOS/Example';
+    assert.equal(macNeedsInstallation(), true);
+  }
+});
+
+test('checks for a desktop update before one deduplicated download', async () => {
   const calls = [];
   let releaseCheck;
   const checkGate = new Promise((resolve) => { releaseCheck = resolve; });
@@ -205,28 +220,168 @@ test('checks for a Windows update before one deduplicated download', async () =>
     },
     downloadUpdate: async () => { calls.push('download'); }
   };
-  const { downloadWindowsUpdate } = loadFunctions(
+  const { downloadAppUpdate } = loadFunctions(
     mainSource,
-    ['downloadWindowsUpdate'],
+    ['downloadAppUpdate'],
     {
       autoUpdater: updater,
-      windowsUpdateDownloadPromise: null
+      appUpdateDownloadPromise: null
     }
   );
 
-  const first = downloadWindowsUpdate(updater);
-  const second = downloadWindowsUpdate(updater);
+  const first = downloadAppUpdate(updater);
+  const second = downloadAppUpdate(updater);
   releaseCheck();
   assert.deepEqual(plain(await first), { ok: true });
   assert.deepEqual(plain(await second), { ok: true });
   assert.deepEqual(calls, ['check', 'download']);
 
   updater.checkForUpdates = async () => ({ isUpdateAvailable: false });
-  assert.deepEqual(plain(await downloadWindowsUpdate(updater)), {
+  assert.deepEqual(plain(await downloadAppUpdate(updater)), {
     ok: false,
     noUpdate: true,
     error: '目前已是最新版本'
   });
+});
+
+test('only announces a Mac update with a complete manifest and matching universal ZIP', async () => {
+  const release = { tag_name: 'v1.1.0', assets: [] };
+  const sent = [];
+  const platform = { platform: 'darwin' };
+  const releasesPage = 'https://github.com/Living-water-church-chiayi/zoomshare/releases';
+  const { checkLatestVersion, fetchLatestReleaseInfo } = loadFunctions(mainSource, [
+    'versionParts', 'isNewerVersion', 'fetchLatestReleaseInfo', 'checkLatestVersion'
+  ], {
+    process: platform, app: { getVersion: () => '1.0.0' }, RELEASES_API: 'unused', RELEASES_PAGE: releasesPage,
+    httpGetJson: async () => release, sendUpdate: (event, data) => sent.push([event, data.url])
+  });
+  release.assets = [
+    { name: 'class-host-assistant-setup-1.1.0.exe', state: 'uploaded', size: 42 },
+    { name: 'Class-Host-Assistant-1.1.0-universal.dmg.blockmap', state: 'uploaded', size: 42 },
+    { name: 'Class-Host-Assistant-1.1.0-universal.dmg', state: 'starter', size: 42 },
+    { name: 'Class-Host-Assistant-1.1.0-universal.zip', state: 'uploaded', size: 0 },
+    { name: 'Lingxiu-Cover-1.0.0-universal.dmg', state: 'uploaded', size: 42 }
+  ];
+  await checkLatestVersion();
+  assert.equal(sent.length, 0);
+  assert.deepEqual(plain(await fetchLatestReleaseInfo()), { version: '1.1.0', available: false, pending: true, url: '' });
+  platform.platform = 'win32';
+  assert.equal((await fetchLatestReleaseInfo()).available, true);
+  platform.platform = 'darwin';
+  const asset = name => ({ name, state: 'uploaded', size: 42 });
+  release.assets = [asset('Class-Host-Assistant-1.1.0-universal.zip')];
+  await checkLatestVersion();
+  assert.equal(sent.length, 0);
+  release.assets.push(asset('latest-mac.yml'));
+  await checkLatestVersion();
+  assert.deepEqual(sent.pop(), ['app:new-version', releasesPage + '/tag/v1.1.0']);
+});
+
+function mountUpdateControls(api) {
+  const events = new (require('node:events').EventEmitter)();
+  for (const event of ['NewVersion', 'UpdateAvailable', 'UpdateProgress', 'UpdateDownloaded', 'UpdateError', 'UpdateNone']) {
+    api['on' + event] = (callback) => events.on(event, callback);
+  }
+  const elements = {};
+  function element(id) {
+    if (!elements[id]) {
+      const classes = new Set();
+      elements[id] = {
+        textContent: id === 'btnAppInstall' ? '重新啟動並安裝' : '',
+        classList: {
+          add: (name) => classes.add(name),
+          remove: (name) => classes.delete(name),
+          contains: (name) => classes.has(name),
+          toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)
+        },
+        addEventListener(event, callback) { this[event] = callback; }
+      };
+    }
+    return elements[id];
+  }
+  const { setupAppUpdater } = loadFunctions(rendererSource, ['setupAppUpdater'], {
+    window: { api: { appVersion: async () => '1.0.0', ...api } },
+    $: element, cfg: {}, toast() {}, setTimeout: (callback) => callback()
+  });
+  setupAppUpdater();
+  events.emit('NewVersion', { version: '1.1.0', url: 'https://example.com/download' });
+  return { events, elements };
+}
+
+test('both Windows update controls wait for a separate restart click and allow an installation retry', async () => {
+  for (const fromBanner of [true, false]) {
+    let finishDownload;
+    let installCalls = 0;
+    const { events, elements } = mountUpdateControls({
+      platform: 'win32',
+      checkAppUpdate: async () => ({ ok: true, available: true, version: '1.1.0' }),
+      downloadAppUpdate: () => new Promise((resolve) => { finishDownload = resolve; }),
+      quitAndInstall: async () => { installCalls++; return { ok: true }; },
+      setConfig() {}
+    });
+    const { btnAppUpdate, btnAppInstall, btnUpdateDownload, btnUpdateDismiss, updateBanner } = elements;
+    const download = (fromBanner ? btnUpdateDownload : btnAppUpdate).click();
+    await new Promise(setImmediate);
+    assert.equal(btnUpdateDownload.disabled, true);
+    if (fromBanner) btnUpdateDismiss.click();
+    events.emit('UpdateDownloaded', { version: '1.1.0' });
+    finishDownload({ ok: true });
+    await download;
+    events.emit('UpdateDownloaded', { version: '1.1.0' });
+    events.emit('UpdateNone');
+    assert.equal(installCalls, 0);
+    assert.equal(updateBanner.classList.contains('hidden'), fromBanner);
+    assert.equal(btnUpdateDownload.textContent, '重新啟動並安裝');
+    assert.equal(btnAppInstall.classList.contains('hidden'), false);
+    const install = (fromBanner ? btnAppInstall : btnUpdateDownload).click();
+    await btnAppInstall.click();
+    await install;
+    assert.equal(installCalls, 1);
+    events.emit('UpdateError', { error: '安裝程式尚未就緒' });
+    assert.equal(btnAppInstall.disabled, false);
+    assert.equal(btnUpdateDownload.disabled, false);
+    await btnAppInstall.click();
+    assert.equal(installCalls, 2);
+  }
+});
+
+test('Mac banner installs once on explicit click, settings download waits for restart', async () => {
+  for (const fromBanner of [true, false]) {
+    let installs = 0;
+    const { elements, events } = mountUpdateControls({
+      platform: 'darwin',
+      checkAppUpdate: async () => ({ ok: true, available: true, version: '1.1.0' }),
+      downloadAppUpdate: async () => { events.emit('UpdateDownloaded', { version:'1.1.0' }); return {ok:true}; },
+      quitAndInstall: async () => { installs++; return {ok:true}; }
+    });
+    assert.equal(elements.btnUpdateDownload.textContent, '更新並重啟');
+    assert.equal(installs, 0);
+    await (fromBanner ? elements.btnUpdateDownload : elements.btnAppUpdate).click();
+    assert.equal(installs, Number(fromBanner));
+    await elements.btnAppInstall.click();
+    assert.equal(installs, 1);
+  }
+});
+
+test('translocated macOS app can still offer manual installation', async () => {
+  const urls = [];
+  const url = 'https://example.com/download';
+  let pending = true;
+  const { elements } = mountUpdateControls({
+    platform: 'darwin',
+    downloadAppUpdate: async () => ({ ok:true, available:true, manual:true, url }),
+    checkAppUpdate: async () => ({ ok: true, manual: true, available: !pending, pending, url }),
+    openExternal: async (target) => { urls.push(target); return { ok: true }; }
+  });
+  await elements.btnUpdateDownload.click();
+  await elements.btnAppUpdate.click();
+  assert.deepEqual(urls, [url]);
+  assert.match(elements.appUpdateMsg.textContent, /稍後再檢查/);
+  assert.equal(elements.btnAppUpdate.disabled, false);
+  pending = false;
+  await elements.btnAppUpdate.click();
+  assert.deepEqual(urls, [url, url]);
+  assert.equal(elements.btnAppInstall.classList.contains('hidden'), true);
 });
 
 test('reports background image save failures instead of leaking rejected promises', async () => {
@@ -244,6 +399,52 @@ test('reports background image save failures instead of leaking rejected promise
 
   assert.equal(await useImagePath('/tmp/broken.png'), false);
   assert.deepEqual(messages, ['背景更新失敗：讀取失敗']);
+});
+
+test('serializes background replacement with settings edits and keeps the previous file on save failure', async () => {
+  const fsp = fs.promises;
+  const dir = await fsp.mkdtemp(path.join(require('node:os').tmpdir(), 'host-settings-'));
+  const bgDir = path.join(dir, 'backgrounds');
+  const first = path.join(dir, 'first.png');
+  const second = path.join(dir, 'second.png');
+  let failReplace = false;
+  const store = loadFunctions(mainSource, [
+    'readConfigFile', 'readConfig', 'queueConfigChange', 'writeConfigFile', 'writeConfig',
+    'saveBackgroundImage', 'isSafeBackgroundFileName', 'safeBackgroundPath', 'bgFileUrl'
+  ], {
+    fsp, fs, path, pathToFileURL, process, Buffer, setTimeout, configWriteQueue: null, pendingSettings: null,
+    USER_DATA: () => dir, CONFIG_PATH: () => path.join(dir, 'config.json'), BG_DIR: () => bgDir,
+    DEFAULT_CONFIG: { backgroundFile: '', readingExtra: '' }, sanitizeConfig: cfg => cfg,
+    BACKGROUND_EXTENSIONS: new Set(['.png']), sendHostScriptureConfig() {},
+    async replaceFileSafely(temp, destination) {
+      if (failReplace) throw new Error('disk full');
+      await fsp.rename(temp, destination);
+    }
+  });
+  try {
+    await fsp.writeFile(first, 'first');
+    await fsp.writeFile(second, 'second');
+    const old = await store.readConfig();
+    const original = await store.saveBackgroundImage(first);
+    const replacement = store.saveBackgroundImage(second);
+    const earlierEdit = store.writeConfig({ ...old, readingExtra: '草稿' });
+    const latestEdit = store.writeConfig({ ...old, readingExtra: '最新' });
+    const readAfterEdits = store.readConfig();
+    const [updated, , , current] = await Promise.all([replacement, earlierEdit, latestEdit, readAfterEdits]);
+    assert.deepEqual(plain(current), { backgroundFile: updated.fileName, readingExtra: '最新' });
+    assert.equal(await fsp.readFile(path.join(bgDir, updated.fileName), 'utf8'), 'second');
+    assert.equal(fs.existsSync(path.join(bgDir, original.fileName)), false);
+
+    failReplace = true;
+    await assert.rejects(store.saveBackgroundImage(first), /disk full/);
+    assert.deepEqual(await fsp.readdir(bgDir), [updated.fileName]);
+    assert.deepEqual(plain(await store.readConfig()), plain(current));
+    failReplace = false;
+    await store.writeConfig({ ...old, readingExtra: '重新儲存' });
+    assert.deepEqual(plain(await store.readConfig()), { backgroundFile: updated.fileName, readingExtra: '重新儲存' });
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('creates a valid file URL for spaces, Unicode, #, ? and %', () => {
@@ -1168,44 +1369,96 @@ test('fetches a safe YouTube title with oEmbed and yt-dlp fallback', async () =>
   );
 });
 
-test('advances directly to Scripture when the worship video finishes', () => {
-  const videoListeners = {};
-  const elements = {};
-  const listenerElement = (listeners = {}) => ({
-    addEventListener(type, handler) { listeners[type] = handler; },
-    classList: { add() {}, remove() {}, toggle() {} },
-    setAttribute() {}
-  });
-  elements.worshipVideo = listenerElement(videoListeners);
-  elements.wSeek = listenerElement();
-  elements.wDur = { textContent: '' };
-  elements.wCur = { textContent: '' };
-  elements.worshipLoading = { textContent: '', classList: { add() {}, remove() {} } };
-  elements.wPlay = listenerElement();
-  elements.wBackTop = listenerElement();
-  elements.wReturn = listenerElement();
-  elements.worshipControls = listenerElement();
-  const returns = [];
-  const { setupWorshipControls } = loadFunctions(rendererSource, ['setupWorshipControls'], {
-    $: (id) => elements[id],
-    fmtTime: () => '0:00',
-    setWorshipPlayState: () => {},
-    sendNativeAudio: () => {},
-    setWorshipPlaybackDesired: () => {},
-    stopNativeWorshipAudio: () => {},
-    backToCover: (options) => returns.push(plain(options)),
-    toast: () => {},
-    clearTimeout: () => {},
-    showToolbar: () => {},
-    resetWorshipSeekState: () => {},
-    worshipActive: true,
-    worshipControlsHovered: false,
-    hideTimer: null
-  });
+test('advances once on normal worship completion and stays on the video during preview or editing', () => {
+  function finish(overrides, { ended = true, seeking = false, position = 10 } = {}) {
+    const listeners = {};
+    const element = { addEventListener() {} };
+    const video = { ended, seeking, currentTime: position, pause() {}, addEventListener(type, handler) { listeners[type] = handler; } };
+    const calls = [];
+    const { setupWorshipControls } = loadFunctions(rendererSource, ['setupWorshipControls', 'finishWorshipPlayback'], {
+      $: (id) => id === 'worshipVideo' ? video : element,
+      activeWorshipRange: { start: 2, end: 8 }, worshipActive: true,
+      worshipPlaybackDesired: true, worshipSeeking: false,
+      setWorshipPlaybackDesired: (value) => calls.push(value),
+      stopNativeWorshipAudio() {}, setWorshipPlayState() {}, resetWorshipSeekState() {},
+      backToCover: (options) => calls.push(plain(options)),
+      ...overrides
+    });
+    setupWorshipControls();
+    listeners.ended();
+    listeners.ended();
+    return calls;
+  }
 
-  setupWorshipControls();
-  videoListeners.ended();
-  assert.deepEqual(returns, [{ nextAfterWorship: true }]);
+  assert.deepEqual(finish({}), [false, { nextAfterWorship: true }]);
+  assert.deepEqual(finish({ worshipRangePreview: true }), [false]);
+  for (const interrupted of [
+    { worshipPlaybackDesired: false }, { worshipMarkerDrag: { id: 'wMarkOut' } },
+    { worshipMarkerPreview: 'out' }, { worshipMarkerPreview: 'in' },
+    { worshipSeeking: true }, { worshipActive: false }, { activeWorshipRange: null }
+  ]) assert.deepEqual(finish(interrupted), []);
+  assert.deepEqual(finish({}, { ended: false }), [], 'queued ended after moving away from the end');
+  assert.deepEqual(finish({}, { seeking: true }), []);
+});
+
+test('commits only the released marker and restores the playhead if its drag is interrupted', () => {
+  const element = () => ({
+    handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; },
+    setPointerCapture() {}, hasPointerCapture() { return true; }, releasePointerCapture() {}, focus() {}
+  });
+  const view = element();
+  const elements = Object.fromEntries(['wTimelineTrack', 'wMarkIn', 'wMarkOut', 'wSeek', 'wCur'].map(id => [id, element()]));
+  elements.wTimelineTrack.getBoundingClientRect = () => ({ left: 0, width: 120 });
+  elements.worshipVideo = { currentTime: 4, duration: 12 };
+  const cfg = { worshipUrl: 'song', worshipStartSeconds: 2, worshipEndSeconds: null };
+  const saves = [];
+  view.WorshipShared = require('../src/worship-shared');
+  view.api = { setConfig: async (config) => saves.push(plain(config)) };
+  const { setupWorshipRangeEditing } = loadFunctions(rendererSource, [
+    'setupWorshipRangeEditing', 'showWorshipEditPosition', 'setWorshipMarker', 'saveWorshipRange', 'cancelWorshipMarkerDrag'
+  ], {
+    cfg, window: view, $: id => elements[id], worshipActive: true, worshipPlaybackSettings: { ...cfg },
+    activeWorshipRange: view.WorshipShared.playbackRange(cfg, 12), fmtTime: String,
+    sameWorshipUrl: (a,b) => a === b, pauseForWorshipRangeEdit() {}, fillWorshipTime() {}, showToolbar() {}
+  });
+  setupWorshipRangeEditing();
+  const pointer = (type, x, id = 1, marker = 'wMarkOut') => elements[marker].handlers[type]({
+    clientX: x, pointerId: id, button: 0, preventDefault() {}, stopPropagation() {}
+  });
+  pointer('pointerdown', 118);
+  pointer('pointermove', 78);
+  pointer('pointerdown', 20, 2, 'wMarkIn');
+  pointer('pointercancel', 78, 2);
+  assert.equal(elements.worshipVideo.currentTime, 8);
+  assert.equal(cfg.worshipEndSeconds, null, 'other config saves must never see an unfinished drag');
+  view.handlers.blur();
+  pointer('pointerup', 78);
+  assert.equal(elements.worshipVideo.currentTime, 4);
+  assert.deepEqual(saves, []);
+  pointer('pointerdown', 120);
+  pointer('pointerup', 80);
+  pointer('lostpointercapture', 80);
+  assert.deepEqual(saves.map(s => s.worshipEndSeconds), [8]);
+  assert.equal(cfg.worshipEndSeconds, 8);
+  assert.equal(elements.worshipVideo.currentTime, 8);
+});
+
+test('a late native seek result cannot resume or stop playback after a new marker edit', async () => {
+  for (const ok of [true, false]) {
+    let deliver;
+    const video = { duration: 10, currentTime: 2, paused: true, play: () => assert.fail('stale playback'), pause: () => assert.fail('stale pause') };
+    const { commitWorshipSeek, resetWorshipSeekState } = loadFunctions(rendererSource,
+      ['commitWorshipSeek', 'worshipSeekPosition', 'resetWorshipSeekState'], {
+        $: () => ({}), fmtTime: String, clearWorshipSeekPreview() {}, setWorshipPlaybackDesired() {},
+        worshipSeeking: true, worshipSeekResumeAfterCommit: true, USE_NATIVE_MAC_AUDIO: true,
+        loadNativeWorshipAudio: () => new Promise(resolve => { deliver = resolve; }),
+        stopNativeWorshipAudio: () => assert.fail('stale audio stop')
+      });
+    const pending = commitWorshipSeek(video, { value: '500' });
+    resetWorshipSeekState();
+    deliver({ ok });
+    assert.equal(await pending, false);
+  }
 });
 
 test('maps worship seek positions to the original duration even with a selected playback range', () => {
@@ -1253,7 +1506,7 @@ test('previews Mac worship audio near the dragged seek position without queueing
       worshipSeeking: false,
       worshipNativeAudioLoadInFlightPosition: null,
       worshipSeekResumeAfterCommit: false,
-      worshipSeekCommitToken: 0,
+      worshipTransportToken: 0,
       worshipSeekPreviewTimer: null,
       worshipSeekPreviewInFlight: false,
       worshipSeekPreviewPosition: null
@@ -1284,6 +1537,7 @@ test('ignores transient video pause while a playing worship seek should resume',
   elements.wDur = { textContent: '' };
   elements.wCur = { textContent: '' };
   elements.worshipLoading = { textContent: '', classList: { add() {}, remove() {} } };
+  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut']) elements[id] = listenerElement();
   elements.wPlay = listenerElement();
   elements.wBackTop = listenerElement();
   elements.wReturn = listenerElement();
@@ -1349,7 +1603,7 @@ test('commits a Mac worship seek by reloading native audio at the target time', 
       worshipNativeAudioLoadInFlightPosition: null,
       worshipSeeking: true,
       worshipSeekResumeAfterCommit: true,
-      worshipSeekCommitToken: 0,
+      worshipTransportToken: 0,
       worshipSeekPreviewTimer: 1,
       worshipSeekPreviewPosition: 20
     }
@@ -1386,6 +1640,19 @@ test('resumes Mac worship playback by reloading native audio instead of restarti
 
   await resumeWorshipPlayback(video);
   assert.deepEqual(calls, ['video:play', 'worship:load:73']);
+});
+
+test('replays from the in point after editing the out point or reaching EOF, and keeps an explicit preview position', async () => {
+  for (const [position, preview, expectedStart, marker] of [[8, false, 2], [9, true, 9], [12, true, 2], [7.999, false, 2, 'out']]) {
+    const video = { currentTime: position, duration: 12, async play() {} };
+    const { resumeWorshipPlayback } = loadFunctions(rendererSource, ['resumeWorshipPlayback'], {
+      activeWorshipRange: { start: 2, end: 8 }, worshipRangePreview: preview, worshipMarkerPreview: marker,
+      cancelWorshipFade() {}, setWorshipPlaybackDesired() {},
+      loadNativeWorshipAudio: async (start) => { assert.equal(start, expectedStart); return { ok: true }; }
+    });
+    await resumeWorshipPlayback(video);
+    assert.equal(video.currentTime, expectedStart);
+  }
 });
 
 test('pauses worship video when the Mac audio helper cannot resume', async () => {
@@ -1437,6 +1704,7 @@ test('schedules Mac worship recovery instead of stopping audio after an unexpect
   elements.wDur = { textContent: '' };
   elements.wCur = { textContent: '' };
   elements.worshipLoading = { textContent: '', classList: { add() {}, remove() {} } };
+  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut']) elements[id] = listenerElement();
   elements.wPlay = listenerElement();
   elements.wBackTop = listenerElement();
   elements.wReturn = listenerElement();
@@ -1891,6 +2159,28 @@ test('does not mistake interrupted download fragments for final cache files', ()
   assert.equal(isIncompleteCacheName('audio_hash.m4a'), false);
 });
 
+test('cache cleanup leaves active downloads and Mac conversion files alone until their work finishes', async () => {
+  const files = ['song.mp4', 'song.visual-only.tmp.mp4', 'hymn.audio-only.tmp.m4a', 'music.m4a.part', 'orphan.tmp.mp4'];
+  const removed = [];
+  const activeVideo = new Map([[path.resolve('cache', 'song.mp4'), true]]);
+  const activeAudio = new Map([[path.resolve('cache', 'hymn.mp4'), true]]);
+  const { cleanCache } = loadFunctions(mainSource, ['isIncompleteCacheName', 'cleanCache'], {
+    path, CACHE_DIR: () => path.resolve('cache'), readConfig: async () => ({}),
+    inflight: new Map([['music', true]]), visualOnlyInflight: activeVideo, audioOnlyInflight: activeAudio,
+    FINAL_MEDIA_EXTENSIONS: new Set(['.mp4', '.m4a']),
+    fsp: {
+      readdir: async () => files.filter(file => !removed.includes(file)),
+      stat: async () => ({ isFile: () => true, size: 10, mtimeMs: 0 }),
+      unlink: async file => removed.push(path.basename(file))
+    }
+  });
+  await cleanCache(0);
+  assert.deepEqual(removed, ['orphan.tmp.mp4']);
+  activeVideo.clear(); activeAudio.clear();
+  await cleanCache(0);
+  assert.deepEqual(removed, ['orphan.tmp.mp4', 'song.mp4', 'song.visual-only.tmp.mp4', 'hymn.audio-only.tmp.m4a']);
+});
+
 test('keeps video quality variants in separate cache entries', () => {
   const { cacheKey } = loadFunctions(mainSource, ['cacheKey'], { crypto });
   const url = 'https://www.youtube.com/watch?v=abc';
@@ -1995,6 +2285,22 @@ test('falls back from high-resolution worship video downloads to 720p', async ()
   ]);
 });
 
+test('retains the first 403 for download recovery when the 720p fallback fails for another reason', async () => {
+  const qualities = [];
+  const { downloadMediaWithRecovery } = loadFunctions(mainSource, ['isYtDlpForbiddenError', 'downloadMediaWithRecovery'], {
+    VIDEO_FALLBACK_QUALITY: 720, sendProgress() {},
+    autoUpdateYtDlp: async () => ({ updated: true }),
+    downloadMedia: async (_url, _kind, _quality, downloadQuality) => {
+      qualities.push(downloadQuality);
+      if (qualities.length === 1) throw new Error('HTTP Error 403');
+      if (qualities.length === 2) throw new Error('format unavailable');
+      return 'cached.mp4';
+    }
+  });
+  assert.equal(await downloadMediaWithRecovery('video', 'video', 1080), 'cached.mp4');
+  assert.deepEqual(qualities, [1080, 720, 1080]);
+});
+
 test('uses Taipei date for cover labels and announcements', () => {
   const cfg = { dateAuto: true };
   const functions = loadFunctions(
@@ -2075,6 +2381,96 @@ test('does not load an old scripture reference when the devotional date has chan
   assert.equal(functions.scriptureIsCurrent(), true);
 });
 
+function dailyProjectionFixture() {
+  const date = '2026-09-22';
+  const cfg = {
+    scheduleEnabled: true, scheduleUrl: 'schedule', scriptureDateKey: date, scriptureBook: '詩篇',
+    scriptureStartCh: 1, scriptureStartV: 1, scriptureEndCh: 1, scriptureEndV: 3
+  };
+  const fixture = {
+    date, cfg, endV: 3, bible: { ok: true, body: '甲|乙|丙' }, utmost: { ok: false },
+    bibleRequests: 0, utmostRequests: 0, renders: 0
+  };
+  const api = {
+    scheduleToday: async () => ({
+      ok: true, found: true, date: fixture.date, row: { book: '詩篇', startCh: 1, startV: 1, endCh: 1, endV: fixture.endV }
+    }),
+    biblePassage: async () => { fixture.bibleRequests++; return { ...fixture.bible }; },
+    utmostToday: async () => { fixture.utmostRequests++; return { ...fixture.utmost }; },
+    setConfig: async () => ({ ok: true })
+  };
+  const context = vm.createContext({
+    fixture, sendStage() {}, checkVideo() {}, pendingSettingsSave: 0, savedCutoff: undefined,
+    document: { getElementById: () => ({ dataset: {}, classList: { contains() { return false; } } }) },
+    window: { api, addEventListener() {}, AssignmentShared: require('../src/assignment-shared'), BIBLE: [{ n: '詩篇', v: [6] }] }
+  });
+  const run = (code) => vm.runInContext(code, context);
+  run(rendererSource);
+  run(`
+    cfg = fixture.cfg;
+    flowStep = 'scripture';
+    appDateKey = () => fixture.date;
+    systemDateMD = systemDateChinese = () => fixture.date;
+    applyCover = fillScriptureControls = setFlowVisible = hideFlowFooterImmediately = () => {};
+    waitForFlowLayout = fitCurrentFlowPageToScreen = async () => true;
+    parseScriptureVerses = (body) => body.split('|');
+    buildScripturePagesByFit = (verses) => verses;
+    currentScriptureSegments = () => [];
+    renderFlowPage = () => { fixture.renders++; };
+  `);
+  return { fixture, run };
+}
+
+test('keeps the projected Scripture page through partial outages and refreshes same-day changes in place', async () => {
+  const { fixture, run } = dailyProjectionFixture();
+  await run('showScriptureFlow(flowNavigationToken)');
+  run('flowPageIndex = 2');
+  const renders = fixture.renders;
+  assert.equal(await run('refreshDailyReadingDataIfNeeded()'), false, 'Utmost unavailable');
+  assert.equal(await run('refreshDailyReadingDataIfNeeded()'), false);
+  assert.equal(run('flowPages[flowPageIndex]'), '丙');
+  assert.equal(fixture.bibleRequests, 1);
+  assert.equal(fixture.utmostRequests, 2);
+  assert.equal(fixture.renders, renders);
+
+  fixture.utmost = { ok: true, body: '今天的竭誠' };
+  fixture.bible = { ok: false, error: 'offline' };
+  assert.equal(await run('refreshDailyReadingData({ forceRefresh: true })'), false);
+  assert.equal(fixture.renders, renders, 'failed manual refresh retains the good copy');
+  assert.equal(run('flowPageIndex'), 2);
+  fixture.bible = { ok: true, body: '甲|乙|丙修訂' };
+  assert.equal(await run('refreshDailyReadingDataIfNeeded()'), true);
+  assert.equal(run('flowPages[flowPageIndex]'), '丙修訂');
+  assert.equal(fixture.utmostRequests, 3, 'online source is not repeatedly downloaded');
+  await run('refreshDailyReadingData({ forceRefresh: true })');
+  assert.equal(fixture.renders, renders + 1, 'identical manual refresh does not redraw');
+  fixture.endV = 2;
+  fixture.bible = { ok: true, body: '新甲|新乙' };
+  await run('refreshDailyReadingData({ forceRefresh: true })');
+  assert.equal(run('flowPages[flowPageIndex]'), '新甲', 'changed reference starts at the first page');
+});
+
+test('keeps same-day Utmost while offline and never projects a cached reading as the next day', async () => {
+  const { fixture, run } = dailyProjectionFixture();
+  fixture.utmost = { ok: true, title: '今日', body: '今天的竭誠' };
+  await run("flowStep = 'utmost'; showUtmostFlow(flowNavigationToken)");
+  fixture.utmost = { ok: false, error: 'offline' };
+  await run('refreshDailyReadingData({ forceRefresh: true })');
+  assert.deepEqual(plain(run('flowPages[0].paragraphs')), ['今天的竭誠']);
+  fixture.date = '2026-09-23';
+  fixture.bible = { ok: false, error: 'offline' };
+  assert.equal(await run('refreshDailyReadingDataIfNeeded()'), false);
+  assert.match(run('flowPages[0].paragraphs[0]'), /無法抓取/);
+  await run("flowStep = 'scripture'; showScriptureFlow(flowNavigationToken)");
+  assert.match(run('flowPages[0]'), /無法抓取/);
+  fixture.bible = { ok: true, body: '明日經文' };
+  fixture.utmost = { ok: true, body: '明日竭誠' };
+  assert.equal(await run('refreshDailyReadingDataIfNeeded()'), true);
+  assert.equal(run('flowPages[flowPageIndex]'), '明日經文');
+  await run("flowStep = 'utmost'; showUtmostFlow(flowNavigationToken)");
+  assert.deepEqual(plain(run('flowPages[0].paragraphs')), ['明日竭誠']);
+});
+
 test('aligns automatic date checks with 17:30 rather than app launch time', () => {
   const timers = [];
   let refreshes = 0;
@@ -2128,9 +2524,9 @@ test('applies the September 22 financial-numeral book name and splits all 16 ver
   const cfg = { scriptureBook: '彼得前書', scriptureStartCh: 4, scriptureStartV: 1, scriptureEndCh: 4, scriptureEndV: 19 };
   let saved;
   const { applyScheduleRow, bookByName } = loadFunctions(rendererSource,
-    ['applyScheduleRow', 'clampNum', 'bookByName'], {
-      cfg,
-      window: { BIBLE: bible, AssignmentShared: assignment, api: { setConfig: (value) => { saved = { ...value }; } } },
+    ['applyScheduleRow', 'clampNum', 'bookByName', 'saveSettings'], {
+      cfg, $: () => ({ classList: { contains() { return false; } } }),
+      window: { BIBLE: bible, AssignmentShared: assignment, api: { setConfig: async (value) => { saved = { ...value }; } } },
       fillScriptureControls: () => {}, applyCover: () => {}, invalidateScriptureData: () => {}
     });
   assert.equal(applyScheduleRow(schedule.row, schedule.date), true);
@@ -2921,7 +3317,11 @@ test('uses right arrow as a global flow shortcut on cover and worship', () => {
       backToCover: (options) => worshipCalls.push(plain(options))
     }
   );
-  const worshipRight = arrowEvent({ target: { id: 'wSeek', tagName: 'INPUT', closest: () => null } });
+  const seekRight = arrowEvent({ target: { id: 'wSeek', tagName: 'INPUT', closest: () => null } });
+  assert.equal(worshipNavigation.handleFlowArrowNavigation(seekRight.event), false);
+  assert.equal(seekRight.prevented(), false);
+  assert.deepEqual(worshipCalls, []);
+  const worshipRight = arrowEvent();
   assert.equal(worshipNavigation.handleFlowArrowNavigation(worshipRight.event), true);
   assert.equal(worshipRight.prevented(), true);
   assert.deepEqual(worshipCalls, [{ nextAfterWorship: true }]);
@@ -3399,8 +3799,10 @@ test('blocks manual music controls until the cover window transition is settled'
 test('updates paused native music volume without touching the renderer audio element', () => {
   const nativeCommands = [];
   let domAudioLookups = 0;
-  const { onSettingsChanged } = loadFunctions(rendererSource, ['onSettingsChanged'], {
+  let savedVolume;
+  const { onSettingsChanged } = loadFunctions(rendererSource, ['onSettingsChanged', 'saveSettings'], {
     $: (id) => {
+      if (['settingsSaveHint','retrySave'].includes(id)) return { classList: { contains() { return false; } } };
       if (id === 'bgAudio') domAudioLookups++;
       return id === 'manualDateFields' ? { hidden: false } : null;
     },
@@ -3408,16 +3810,14 @@ test('updates paused native music volume without touching the renderer audio ele
     USE_NATIVE_MAC_AUDIO: true,
     nativeMusicLoaded: true,
     musicPlaying: false,
-    saveTimer: null,
     collectSettings: () => {},
     applyCover: () => {},
     sendNativeAudio: (channel, action, options) => nativeCommands.push({ channel, action, options }),
-    clearTimeout: () => {},
-    setTimeout: () => 1,
-    window: { api: { setConfig: () => {} } }
+    window: { api: { setConfig: async (cfg) => { savedVolume = cfg.musicVolume; } } }
   });
 
   onSettingsChanged();
+  assert.equal(savedVolume, 0.28, 'hand edits to the main process before the window can close');
   assert.equal(domAudioLookups, 0);
   assert.deepEqual(plain(nativeCommands), [{ channel: 'music', action: 'volume', options: { volume: 0.28 } }]);
 });
@@ -3456,6 +3856,7 @@ test('keeps macOS background music out of the renderer audio element', async () 
       worshipActive: false,
       musicDesired: false,
       musicPlaying: false,
+      musicFadeTimer: null,
       musicRequestToken: 0,
       nativeMusicLoaded: false,
       USE_NATIVE_MAC_AUDIO: true,
@@ -3482,6 +3883,67 @@ test('keeps macOS background music out of the renderer audio element', async () 
   assert.equal(nativeCommands[0].action, 'load');
   assert.equal(nativeCommands[0].options.source, 'file:///tmp/music.m4a');
 });
+
+for (const native of [true, false]) {
+  test(`${native ? 'macOS' : 'Windows'} keeps newer cover music playing and cancels pending starts when stopped`, async () => {
+    const cfg = { musicUrl: '', musicVolume: 0.5 };
+    const pending = [];
+    const errors = [];
+    let audible = '';
+    let switchedOn = false;
+    function startPlayback(source) {
+      audible = source;
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    }
+    const audio = { src: '', play() { return startPlayback(this.src); }, pause() { audible = ''; } };
+    const controls = loadFunctions(rendererSource,
+      ['resolveAndPlayMusic', 'stopMusicImmediately', 'toggleMusic', 'pauseMusicForFlow'], {
+        cfg, USE_NATIVE_MAC_AUDIO: native, flowTransitioning: false, musicResumeOnCover: false,
+        musicRequestToken: 0, musicDesired: false, musicPlaying: false, musicFadeTimer: null, nativeMusicLoaded: false,
+        $: () => audio, isMainCover: () => true, normalizeMediaUrl: (path) => path,
+        window: { api: { mediaStatus: async () => ({ cached: true }), ensureMedia: async (path) => ({ ok: true, path }) } },
+        nativeAudioCommand: (_channel, _action, options) => startPlayback(options.source),
+        stopNativeMusic: () => { audible = ''; }, setMusicSwitchState: (on) => { switchedOn = on; },
+        toast: (message) => errors.push(message)
+      });
+    function play(source) {
+      cfg.musicUrl = source;
+      return controls.resolveAndPlayMusic();
+    }
+    const first = play('A');
+    await new Promise(setImmediate);
+    const second = play('B');
+    await new Promise(setImmediate);
+    pending.shift().resolve({ ok: true });
+    await first;
+    assert.equal(audible, 'B', 'an older success cannot stop a newer song');
+    const third = play('C');
+    await new Promise(setImmediate);
+    pending.shift().reject(new Error('superseded'));
+    await second;
+    assert.equal(audible, 'C', 'an older failure cannot stop a newer song');
+    controls.toggleMusic();
+    assert.equal(audible, '', 'OFF takes effect without waiting for the player');
+    pending.shift().resolve({ ok: true });
+    await third;
+    assert.equal(switchedOn, false);
+
+    const leaving = play('D');
+    await new Promise(setImmediate);
+    controls.pauseMusicForFlow();
+    pending.shift().resolve({ ok: true });
+    await leaving;
+    assert.equal(audible, '', 'music cannot start after leaving the cover');
+    assert.equal(switchedOn, false);
+    const current = play('E');
+    await new Promise(setImmediate);
+    pending.shift().resolve({ ok: true });
+    await current;
+    assert.equal(audible, 'E');
+    assert.equal(switchedOn, true);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('stops and releases native music when the macOS fade completes', () => {
   let tick = null;
@@ -3751,7 +4213,7 @@ for (const native of [false, true]) {
         addEventListener(type, handler) { this.listeners[type] = handler; },
         classList: { contains: () => true, add() {}, remove() {} }
       });
-      for (const id of ['worshipVideo', 'wSeek', 'wPlay', 'worshipControls', 'wBackTop', 'wReturn', 'worshipLoading', 'settingsPanel']) {
+      for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut', 'worshipVideo', 'wSeek', 'wPlay', 'worshipControls', 'wBackTop', 'wReturn', 'worshipLoading', 'settingsPanel']) {
         elements[id] = element();
       }
       const video = Object.assign(elements.worshipVideo, {
@@ -3765,6 +4227,7 @@ for (const native of [false, true]) {
       ], {
         $: (id) => elements[id], Date: { now: () => now },
         USE_NATIVE_MAC_AUDIO: native, worshipActive: true, flowStep: 'worship',
+        worshipMetadataCancel: null, currentWorshipAudioSrc: 'file:///cache/worship.m4a',
         worshipFadeTimer: null, worshipSeeking: false, worshipSeekResumeAfterCommit: false,
         setWorshipPlaybackDesired(value) { desired = value; },
         setWorshipPlayState() {}, resetWorshipSeekState() {},

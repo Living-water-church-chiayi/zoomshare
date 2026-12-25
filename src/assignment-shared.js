@@ -5,6 +5,27 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.AssignmentShared = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, () => {
+  const MAX_SCRIPTURE_VERSES = 500;
+
+  function normalizeAssignment(assignment) {
+    function slots(items, limit) {
+      if (!Array.isArray(items)) return [];
+      const seen = new Set();
+      const result = Array.from(items.slice(0, limit), (item) => {
+        const id = String(item || '').trim();
+        if (!id || id.length > 100 || seen.has(id)) return '';
+        seen.add(id);
+        return id;
+      });
+      while (result.length && !result.at(-1)) result.pop();
+      return result;
+    }
+    return {
+      scripture: slots(assignment?.scripture, Math.ceil(MAX_SCRIPTURE_VERSES / 6)),
+      utmost: slots(assignment?.utmost, 4)
+    };
+  }
+
   function findBibleBook(name, bible) {
     const aliases = { 約翰壹書: '約翰一書', 約翰貳書: '約翰二書', 約翰參書: '約翰三書' };
     const normalized = String(name || '').normalize('NFKC').replace(/\s+/g, '');
@@ -47,7 +68,9 @@
     if (![startCh, startV, endCh, endV].every(Number.isInteger) || startCh < 1 || startV < 1 || endCh < startCh) return [];
     const book = findBibleBook(row.book, bible);
     if (!book && startCh === endCh && endV >= startV) {
-      return Array.from({ length: endV - startV + 1 }, (_value, index) => ({ chapter: startCh, verse: startV + index }));
+      const length = endV - startV + 1;
+      if (length > MAX_SCRIPTURE_VERSES) return [];
+      return Array.from({ length }, (_value, index) => ({ chapter: startCh, verse: startV + index }));
     }
     if (!book || !Array.isArray(book.v) || endCh > book.v.length) return [];
     const units = [];
@@ -57,7 +80,7 @@
       if (!Number.isInteger(last) || first > last || last > Number(book.v[chapter - 1])) return [];
       for (let verse = first; verse <= last; verse += 1) {
         units.push({ chapter, verse });
-        if (units.length > 500) return [];
+        if (units.length > MAX_SCRIPTURE_VERSES) return [];
       }
     }
     return units;
@@ -84,12 +107,127 @@
     return segments;
   }
 
-  function utmostParagraphSegments(body, slotCount = 4) {
+  // Keep paragraphs consecutive. Minimize the sum of squared differences
+  // from the average so a long paragraph can occupy a slot on its own.
+  function balancedSizes(weights, readers, splitStarts = null) {
+    const sums = [0];
+    for (const weight of weights) sums.push(sums.at(-1) + weight);
+    const average = sums.at(-1) / readers;
+    let best = [{ cost: 0, sizes: [] }];
+    for (let reader = 1; reader <= readers; reader++) {
+      const next = [];
+      const last = weights.length - (readers - reader);
+      for (let end = reader === readers ? last : reader; end <= last; end++) {
+        for (let start = Math.min(end - 1, best.length - 1); start >= reader - 1; start--) {
+          const delta = sums[end] - sums[start] - average;
+          if (delta > 0 && next[end] && delta * delta >= next[end].cost) break;
+          // Prefer the existing paragraph break when splitting barely helps.
+          const splitPenalty = splitStarts?.[start] ? (average * 0.25) ** 2 : 0;
+          const cost = best[start].cost + delta * delta + splitPenalty;
+          if (!next[end] || cost < next[end].cost) {
+            next[end] = { cost, sizes: [...best[start].sizes, end - start] };
+          }
+        }
+      }
+      best = next;
+    }
+    return best[weights.length].sizes;
+  }
+
+  function readingLength(text) {
+    return (text.match(/[\p{L}\p{N}]/gu) || []).length;
+  }
+
+  function openingCue(text) {
+    const firstLine = text.split('\n')[0];
+    const opening = Array.from(firstLine).slice(0, 9).join('');
+    return opening === firstLine ? opening : opening.replace(/[，。、；：「『（]+$/, '') + '…';
+  }
+
+  // Only offer a handoff near the middle, outside quotations and references.
+  // Punctuation and closing quotes stay with the person finishing the sentence.
+  function handoffOffset(text, length, ideal) {
+    let depth = 0;
+    let words = 0;
+    let offset = 0;
+    let best = Infinity;
+    let cut = 0;
+    for (const token of text.matchAll(/[。！？!?；，,;]+[」』）”’】》]*\s*|./gu)) {
+      const value = token[0];
+      offset += value.length;
+      if (/[「『（“‘【《(]/u.test(value)) depth++;
+      depth = Math.max(0, depth - (value.match(/[」』）”’】》)]/gu) || []).length);
+      if (/[\p{L}\p{N}]/u.test(value)) words++;
+      if (depth || !/^[。！？!?；，,;]/u.test(value) || /[（(]/.test(text[offset])) continue;
+      if (words < length * 0.3 || words > length * 0.7) continue;
+      const score = Math.abs(words / length - ideal) + (/^[。！？!?]/u.test(value) ? 0 : 0.32);
+      if (score < best) { best = score; cut = offset; }
+    }
+    return cut;
+  }
+
+  function utmostReadingSegments(body) {
+    const paragraphs = String(body || '').split(/\r?\n+/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!paragraphs.length) return utmostParagraphSegments('');
+    const lengths = paragraphs.map(readingLength);
+    const total = lengths.reduce((sum, length) => sum + length, 0);
+    // Prefer two readers if a real paragraph boundary gives each 45–55%.
+    const pair = paragraphs.length > 1 && total > 0 ? balancedSizes(lengths, 2) : null;
+    const firstShare = pair ? lengths.slice(0, pair[0]).reduce((sum, n) => sum + n, 0) / total : 0;
+    const usePair = firstShare >= 0.45 && firstShare <= 0.55;
+    const target = usePair || (paragraphs.length === 1 && total >= 180) ? 2 : Math.min(4, paragraphs.length);
+    const parts = [];
+    paragraphs.forEach((text, i) => {
+      const length = lengths[i];
+      // A short closing paragraph usually belongs to the second reader.
+      const before = i === 1 && lengths[0] < length / 2 ? lengths[0] : 0;
+      const after = i === lengths.length - 2 && lengths.at(-1) < length / 2 ? lengths.at(-1) : 0;
+      const cut = !usePair && length >= 80 && length > 1.2 * total / target
+        ? handoffOffset(text, length, Math.max(0.4, Math.min(0.6, (length + after - before) / (2 * length)))) : 0;
+      if (cut) parts.push({ number: i + 1, text: text.slice(0, cut), lower: false });
+      parts.push({ number: i + 1, text: text.slice(cut), lower: !!cut });
+    });
+    const sizes = usePair ? pair : balancedSizes(parts.map(p => readingLength(p.text)), Math.min(target, parts.length), parts.map(p => p.lower));
+    const slots = utmostParagraphSegments('');
+    let cursor = 0;
+    sizes.forEach((size, index) => {
+      const group = parts.slice(cursor, cursor + size);
+      cursor += size;
+      const first = group[0], last = group.at(-1);
+      const startParagraph = first.number, endParagraph = last.number;
+      const endsAbove = !!parts[cursor]?.lower;
+      const start = `第 ${startParagraph} 段${first.lower ? '下半' : ''}`;
+      const end = `第 ${endParagraph} 段${endsAbove ? '上半' : ''}`;
+      const label = startParagraph === endParagraph ? (endsAbove ? end : start)
+        : first.lower || endsAbove ? start + '至' + end : `第 ${startParagraph}–${endParagraph} 段`;
+      // Rejoin unused candidate cuts so the original paragraph stays intact.
+      const texts = [];
+      for (const part of group) {
+        if (part.lower && texts.length) texts[texts.length - 1] += part.text;
+        else texts.push(part.text);
+      }
+      const stop = cursor < parts.length ? Array.from(texts.at(-1).trimEnd()).slice(-8).join('')
+        .replace(/^.*[。！？；，,;](?=.{2,}$)/u, '') : '';
+      slots[index] = {
+        active: true, label, readerLabel: `第 ${index + 1} 位・${label}`,
+        startParagraph, endParagraph, count: texts.length, texts,
+        characters: readingLength(texts.join('')), opening: openingCue(texts[0]),
+        ending: stop,
+        // Offset into the original paragraph, even if its first half was read earlier.
+        stopOffset: endsAbove ? last.text.trimEnd().length : paragraphs[endParagraph - 1].length
+      };
+    });
+    return slots;
+  }
+
+  function utmostParagraphSegments(body, slotCount = 4, byLength = false) {
     const maximum = Math.max(1, Math.min(4, Math.floor(Number(slotCount) || 4)));
     const paragraphs = String(body || '').split(/\n\s*\n+/).map((value) => value.trim()).filter(Boolean);
     const activeCount = Math.min(maximum, paragraphs.length);
-    const sizes = activeCount ? Array(activeCount).fill(Math.floor(paragraphs.length / activeCount)) : [];
-    for (let index = 0; index < paragraphs.length % Math.max(activeCount, 1); index += 1) sizes[index] += 1;
+    const weights = byLength ? paragraphs.map(readingLength) : null;
+    const sizes = weights && activeCount ? balancedSizes(weights, activeCount)
+      : Array.from({ length: activeCount }, (_, i) =>
+        Math.floor(paragraphs.length / activeCount) + Number(i < paragraphs.length % activeCount));
     const segments = [];
     let paragraph = 1;
     for (let index = 0; index < maximum; index += 1) {
@@ -100,8 +238,15 @@
       }
       const startParagraph = paragraph;
       const endParagraph = paragraph + size - 1;
+      const label = startParagraph === endParagraph ? `第 ${startParagraph} 段` : `第 ${startParagraph}–${endParagraph} 段`;
+      const extra = {};
+      if (weights) {
+        extra.opening = openingCue(paragraphs[startParagraph - 1]);
+        extra.characters = weights.slice(startParagraph - 1, endParagraph).reduce((sum, value) => sum + value, 0);
+        extra.readerLabel = `第 ${index + 1} 位・${label}`;
+      }
       segments.push({
-        label: startParagraph === endParagraph ? `第 ${startParagraph} 段` : `第 ${startParagraph}–${endParagraph} 段`,
+        label, ...extra,
         startParagraph,
         endParagraph,
         count: size,
@@ -112,5 +257,9 @@
     return segments;
   }
 
-  return { findBibleBook, smartSegmentSizes, scriptureVerseUnits, scriptureSegments, utmostParagraphSegments };
+  function manualParagraphSegments(body) {
+    return utmostParagraphSegments(body, 4, true);
+  }
+
+  return { normalizeAssignment, findBibleBook, smartSegmentSizes, scriptureVerseUnits, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments };
 });

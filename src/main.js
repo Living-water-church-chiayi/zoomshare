@@ -14,10 +14,16 @@ const { promisify } = require('util');
 const execFileP = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
 const { PresenceManager } = require('./presence');
+const { createReader, dailyBread } = require('./devotional');
+const { manualReader } = require('./prayer-manual');
 const DevotionalDate = require('./devotional-date');
 const { DownloadProgress } = require('./download-progress');
 const { countdownState } = require('./worship-shared');
 
+// Keep the existing settings, cached media and host pairing across the display-name change.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), require('../package.json').name));
+}
 const LOCAL_TRIAL = !app.isPackaged && process.argv.includes('--local-trial');
 if (LOCAL_TRIAL) {
   const originalData = app.getPath('userData');
@@ -90,6 +96,7 @@ const DEFAULT_CONFIG = {
   autoPlayMusic: true,
   preventLeftArrowWorship: true,
   videoQuality: 1080,
+  preparationTime: '10:00',
   cacheKeepDays: 30,
   fontFamily: 'sans-bold',
   zoomUrl: 'https://us06web.zoom.us/j/77730692079?pwd=EbYm30dRERJb8FI3GRHadpkqdNLfE4.1',
@@ -658,6 +665,27 @@ async function fetchUtmostToday(now = new Date()) {
     error: lastError ? `讀取竭誠獻上失敗：${lastError.message}` : '今天的竭誠獻上內容還沒有抓到'
   };
 }
+
+const dailyBackup = require('./daily-backup')(() => app.getPath('userData'));
+const readDevotional = createReader({
+  backup: dailyBackup,
+  getText: httpGetText,
+  utmost: fetchUtmostToday,
+  bread: key => dailyBread(key, httpGetText, htmlToText),
+  manual: manualReader(() => app.getPath('userData'), downloadTo)
+});
+
+async function devotionalToday(peer) {
+  const config = await readConfig();
+  const workbook = config.scheduleEnabled && config.scheduleUrl;
+  const day = appDateKey();
+  const result = workbook && sheetCsvUrl(workbook)?.split('?')[0] === sheetCsvUrl(DEFAULT_CONFIG.scheduleUrl).split('?')[0]
+    ? await readDevotional(workbook)
+    : { ...await dailyBackup.fetch('utmost', day, '', fetchUtmostToday), dateKey: day };
+  if (day === appDateKey() && peer && !peer.isDestroyed()) peer.webContents.send('devotional:changed', result);
+  return result;
+}
+
 async function fetchBiblePassage(ref) {
   ref = normalizeBibleRef(ref);
   const book = BIBLE_GATEWAY_BOOKS[ref.book] || ref.book;
@@ -696,12 +724,12 @@ async function fetchScheduleToday(url, now = new Date()) {
   const csvUrl = sheetCsvUrl(url);
   if (!csvUrl) return { ok: false, error: '無法解析試算表連結' };
   let text;
-  try { text = await httpGetText(csvUrl); } catch (e) { return { ok: false, error: e.message }; }
   const today = datePartsInAppTimeZone(now);
   const ty = today.year;
   const tm = today.month;
   const td = today.day;
   const date = appDateKey(now);
+  try { text = await httpGetText(csvUrl); } catch (e) { return { ok: false, error: e.message }; }
   const mkRow = (c) => ({ book: c[1], startCh: cnToNum(c[2]), startV: cnToNum(c[3]), endCh: cnToNum(c[4]), endV: cnToNum(c[5]) });
   let exact = null;
   let loose = null;
@@ -1216,12 +1244,17 @@ async function downloadMediaWithRecovery(url, kind, quality) {
   try {
     return await downloadMedia(url, kind, quality, quality, progress);
   } catch (error) {
+    let retryQuality = quality;
     if (kind === 'video' && Number(quality) > VIDEO_FALLBACK_QUALITY) {
       try {
         return await downloadMedia(url, kind, quality, VIDEO_FALLBACK_QUALITY, progress);
       } catch (fallbackError) {
-        if (!isYtDlpForbiddenError(error) && !isYtDlpForbiddenError(fallbackError)) throw fallbackError;
-        error = fallbackError;
+        if (isYtDlpForbiddenError(fallbackError)) {
+          error = fallbackError;
+          retryQuality = VIDEO_FALLBACK_QUALITY;
+        } else if (!isYtDlpForbiddenError(error)) {
+          throw fallbackError;
+        }
       }
     }
     if (!isYtDlpForbiddenError(error)) throw error;
@@ -1230,7 +1263,6 @@ async function downloadMediaWithRecovery(url, kind, quality) {
     if (!updateResult || !updateResult.updated) throw ytDlpForbiddenMessage(error, updateResult);
     progress.emit(0, 'retry');
     try {
-      const retryQuality = kind === 'video' && Number(quality) > VIDEO_FALLBACK_QUALITY ? VIDEO_FALLBACK_QUALITY : quality;
       return await downloadMedia(url, kind, quality, retryQuality, progress);
     } catch (retryError) {
       if (isYtDlpForbiddenError(retryError)) throw ytDlpForbiddenMessage(retryError, updateResult, true);
@@ -1380,7 +1412,11 @@ async function cleanCache(keepDays) {
     try {
       const st = await fsp.stat(fp);
       if (!st.isFile()) continue;
-      if ([...inflight.keys()].some((key) => f.startsWith(key + '.'))) continue;
+      const key = f.split('.')[0];
+      if (inflight.has(key)) continue;
+      const converting = [...visualOnlyInflight.keys(), ...audioOnlyInflight.keys()]
+        .some((source) => path.parse(source).name === key);
+      if (converting) continue;
       if (isIncompleteCacheName(f) || st.size === 0 || !FINAL_MEDIA_EXTENSIONS.has(path.extname(f).toLowerCase())) {
         await fsp.unlink(fp);
         result.removed++;
@@ -1496,6 +1532,8 @@ function sanitizeConfig(input) {
     autoPlayMusic: value.autoPlayMusic !== false,
     preventLeftArrowWorship: value.preventLeftArrowWorship !== false,
     videoQuality,
+    pinToolbar: value.pinToolbar === true,
+    preparationTime: DevotionalDate.preparationTime(value.preparationTime),
     cacheKeepDays: boundedInteger(value.cacheKeepDays, DEFAULT_CONFIG.cacheKeepDays, 0, 3650),
     fontFamily: boundedString(value.fontFamily, DEFAULT_CONFIG.fontFamily, 100),
     zoomUrl: boundedString(value.zoomUrl, DEFAULT_CONFIG.zoomUrl, 4096),
@@ -1525,7 +1563,7 @@ function normalizeScheduleUrl(value) {
   return parsed.href;
 }
 
-async function readConfig() {
+async function readConfigFile() {
   for (const filePath of [CONFIG_PATH(), CONFIG_PATH() + '.bak']) {
     try { return sanitizeConfig(JSON.parse(await fsp.readFile(filePath, 'utf-8'))); }
     catch {}
@@ -1533,32 +1571,94 @@ async function readConfig() {
   return sanitizeConfig({ ...DEFAULT_CONFIG });
 }
 
-let configWriteQueue = Promise.resolve();
+let configWriteQueue = null;
+let pendingSettings = null;
 
-async function writeConfig(cfg) {
-  const sanitized = sanitizeConfig(cfg);
-  const serialized = JSON.stringify(sanitized, null, 2);
-  if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024) throw new Error('設定內容過大');
-  const operation = configWriteQueue.catch(() => {}).then(async () => {
-    await fsp.mkdir(USER_DATA(), { recursive: true });
-    const tempPath = CONFIG_PATH() + `.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    let handle;
-    try {
-      handle = await fsp.open(tempPath, 'w', 0o600);
-      await handle.writeFile(serialized, 'utf8');
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await replaceFileSafely(tempPath, CONFIG_PATH(), '.bak');
-      await fsp.unlink(CONFIG_PATH() + '.bak').catch(() => {});
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-      await fsp.unlink(tempPath).catch(() => {});
-    }
-  });
-  configWriteQueue = operation.catch(() => {});
+async function readConfig() {
+  await configWriteQueue;
+  return readConfigFile();
+}
+
+function queueConfigChange(change) {
+  const operation = (configWriteQueue || Promise.resolve()).then(change);
+  const settled = operation.then(clear, clear);
+  configWriteQueue = settled;
+  function clear() {
+    if (configWriteQueue === settled) configWriteQueue = null;
+  }
   return operation;
 }
+
+async function writeConfigFile(cfg) {
+  const serialized = JSON.stringify(cfg, null, 2);
+  if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024) throw new Error('設定內容過大');
+  await fsp.mkdir(USER_DATA(), { recursive: true });
+  const tempPath = CONFIG_PATH() + `.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  let handle;
+  try {
+    handle = await fsp.open(tempPath, 'w', 0o600);
+    await handle.writeFile(serialized, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await replaceFileSafely(tempPath, CONFIG_PATH(), '.bak');
+    await fsp.unlink(CONFIG_PATH() + '.bak').catch(() => {});
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+    await fsp.unlink(tempPath).catch(() => {});
+  }
+}
+
+// Keep recent edits in the main process, even when the projection window closes.
+function writeConfig(cfg) {
+  if (pendingSettings) {
+    pendingSettings.cfg = cfg;
+    return pendingSettings.promise;
+  }
+  const batch = { cfg };
+  pendingSettings = batch;
+  batch.promise = queueConfigChange(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    pendingSettings = null;
+    const current = await readConfigFile();
+    // Background files are replaced and retired exclusively by saveBackgroundImage.
+    const next = sanitizeConfig({ ...batch.cfg, backgroundFile: current.backgroundFile });
+    await writeConfigFile(next);
+    DevotionalDate.configure(next.preparationTime);
+    sendHostScriptureConfig(next);
+  });
+  return batch.promise;
+}
+
+function saveBackgroundImage(srcPath) {
+  return queueConfigChange(async () => {
+    if (typeof srcPath !== 'string' || !srcPath.length || srcPath.length > 32_768 || !path.isAbsolute(srcPath)) {
+      throw new Error('背景圖片路徑不正確');
+    }
+    const source = await fsp.realpath(srcPath);
+    const stat = await fsp.stat(source);
+    const ext = path.extname(source).toLowerCase();
+    if (!stat.isFile() || stat.size === 0 || stat.size > 50 * 1024 * 1024 || !BACKGROUND_EXTENSIONS.has(ext)) {
+      throw new Error('背景圖片格式或大小不符合限制');
+    }
+    const current = await readConfigFile();
+    const name = `bg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const destination = safeBackgroundPath(name);
+    if (!destination) throw new Error('無法建立安全的背景圖片路徑');
+    await fsp.mkdir(BG_DIR(), { recursive: true });
+    try {
+      await fsp.copyFile(source, destination);
+      await writeConfigFile({ ...current, backgroundFile: name });
+    } catch (error) {
+      await fsp.unlink(destination).catch(() => {});
+      throw error;
+    }
+    const previous = safeBackgroundPath(current.backgroundFile);
+    if (previous && previous !== destination) await fsp.unlink(previous).catch(() => {});
+    return { fileName: name, url: bgFileUrl(name) };
+  });
+}
+
 function bgFileUrl(fileName) {
   const filePath = safeBackgroundPath(fileName);
   if (!filePath || !fs.existsSync(filePath)) return '';
@@ -2149,7 +2249,27 @@ function finishManualWindowDrag() {
   if (typeof scheduleCoordinatedWindowLayout === 'function') scheduleCoordinatedWindowLayout('cover');
 }
 
+let projectionStage = null;
+let exitConfirmed = false;
+function mayEndProjection(window) {
+  if (exitConfirmed || !projectionStage?.locked || !window || window.isDestroyed()) return true;
+  return dialog.showMessageBoxSync(window, {
+    type: 'question', message: '聚會仍在進行，要關閉投影嗎？',
+    buttons: ['繼續聚會', '關閉投影'], defaultId: 0, cancelId: 0
+  }) === 1;
+}
 function registerIpc() {
+  trustedHandle('stage:current', () => projectionStage);
+  trustedOn('stage:state', (event, stage) => {
+    if (event.sender !== mainWindow?.webContents || !isPlainObject(stage)) return;
+    projectionStage = stage;
+    DevotionalDate.lock(stage.locked);
+    if (hostWindow && !hostWindow.isDestroyed()) hostWindow.webContents.send('stage:state', stage);
+  });
+  trustedOn('stage:action', (event, action) => {
+    if (event.sender !== hostWindow?.webContents || !['retry', 'finish', 'reopen'].includes(action)) return;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stage:action', action);
+  });
   trustedOn('host:reading-arrow', forwardHostReadingArrow);
   trustedOn('worship:playback', (event, state) => {
     if (event.sender === mainWindow?.webContents) updateHostWorshipPlayback(state);
@@ -2165,35 +2285,10 @@ function registerIpc() {
     try { serialized = JSON.stringify(cfg); } catch { throw new Error('設定格式不正確'); }
     if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024) throw new Error('設定內容過大');
     await writeConfig(cfg);
-    sendHostScriptureConfig(await readConfig());
     return { ok: true };
   });
 
-  trustedHandle('bg:save', async (srcPath) => {
-    if (typeof srcPath !== 'string' || srcPath.length === 0 || srcPath.length > 32_768 || !path.isAbsolute(srcPath)) {
-      throw new Error('背景圖片路徑不正確');
-    }
-    const source = await fsp.realpath(srcPath);
-    const stat = await fsp.stat(source);
-    const ext = path.extname(source).toLowerCase();
-    if (!stat.isFile() || stat.size === 0 || stat.size > 50 * 1024 * 1024 || !BACKGROUND_EXTENSIONS.has(ext)) {
-      throw new Error('背景圖片格式或大小不符合限制');
-    }
-    await fsp.mkdir(BG_DIR(), { recursive: true });
-    const name = `bg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
-    const destination = safeBackgroundPath(name);
-    if (!destination) throw new Error('無法建立安全的背景圖片路徑');
-    await fsp.copyFile(source, destination);
-    const cfg = await readConfig();
-    const previousBackground = cfg.backgroundFile;
-    cfg.backgroundFile = name;
-    await writeConfig(cfg);
-    if (previousBackground && previousBackground !== name) {
-      const previousPath = safeBackgroundPath(previousBackground);
-      if (previousPath) await fsp.unlink(previousPath).catch(() => {});
-    }
-    return { fileName: name, url: bgFileUrl(name) };
-  });
+  trustedHandle('bg:save', saveBackgroundImage);
 
   trustedHandle('dialog:pickImage', async () => {
     const r = await dialog.showOpenDialog(mainWindow, {
@@ -2251,10 +2346,7 @@ function registerIpc() {
   trustedHandle('app:checkUpdate', async () => {
     if (!app.isPackaged) return { ok: false, error: '開發模式不檢查更新，請使用安裝版。' };
     try {
-      if (process.platform === 'darwin') {
-        const latest = await fetchLatestReleaseInfo();
-        return { ok: true, available: latest.available, version: latest.version, manual: true, url: RELEASES_PAGE };
-      }
+      if (macNeedsInstallation()) return { ok: true, manual: true, ...await fetchLatestReleaseInfo() };
       const r = await autoUpdater.checkForUpdates();
       const info = r && r.updateInfo;
       const available = !!(r && r.isUpdateAvailable);
@@ -2264,14 +2356,16 @@ function registerIpc() {
   trustedHandle('app:downloadUpdate', async () => {
     try {
       if (!app.isPackaged) return { ok: false, error: '開發模式不下載更新。' };
-      if (process.platform === 'darwin') {
-        return { ok: true, manual: true, url: RELEASES_PAGE };
-      }
-      return await downloadWindowsUpdate();
+      if (macNeedsInstallation()) return { ok: true, manual: true, ...await fetchLatestReleaseInfo() };
+      return await downloadAppUpdate();
     }
     catch (e) { return { ok: false, error: e.message }; }
   });
-  trustedHandle('app:quitAndInstall', () => requestUpdateInstallation());
+  trustedHandle('app:quitAndInstall', async () => {
+    await Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]);
+    if (projectionStage?.locked) return { ok: false, error: '請在聚會結束回到封面後安裝' };
+    return requestUpdateInstallation();
+  });
 
   trustedHandle('open:external', async (url) => {
     try { return { ok: true, url: await openApprovedExternal(url) }; }
@@ -2282,9 +2376,12 @@ function registerIpc() {
     let local = null;
     let managed = null;
     if (forceRefresh) await presenceManager.clearScheduleCache().catch(() => {});
-    try { local = await fetchScheduleToday(normalizeScheduleUrl(url)); }
+    try {
+      const workbook = normalizeScheduleUrl(url);
+      local = await dailyBackup.fetch('schedule', appDateKey(), workbook, () => fetchScheduleToday(workbook));
+    }
     catch (e) { local = { ok: false, error: e.message }; }
-    if (local && local.ok && local.found) return local;
+    if (local && local.ok && local.found && !local.stale) return local;
     try { managed = await presenceManager.scheduleToday({ forceRefresh }); }
     catch {}
     if (managed && managed.ok && managed.found) return managed;
@@ -2294,11 +2391,11 @@ function registerIpc() {
   });
   trustedHandle('schedule:clear-expired', () => presenceManager.clearExpiredScheduleCache());
   trustedHandle('utmost:today', async () => {
-    try { return await fetchUtmostToday(); }
+    try { return await devotionalToday(hostWindow); }
     catch (e) { return { ok: false, error: e.message }; }
   });
   trustedHandle('bible:passage', async (ref) => {
-    try { return await fetchBiblePassage(ref); }
+    try { return await dailyBackup.fetch('scripture', appDateKey(), normalizeBibleRef(ref), () => fetchBiblePassage(ref)); }
     catch (e) { return { ok: false, error: e.message }; }
   });
 
@@ -2308,7 +2405,7 @@ function registerIpc() {
   trustedHandle('win:close', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
   });
-  trustedHandle('app:quit', () => { app.quit(); });
+  trustedHandle('app:quit', () => { exitConfirmed = true; app.quit(); });
   trustedHandle('win:mode', (mode) => setWindowMode(mode));
   trustedOn('win:drag-start', (_event, point) => startManualWindowDrag(point));
   trustedOn('win:drag-move', (_event, point) => moveManualWindowDrag(point));
@@ -2332,6 +2429,10 @@ function registerIpc() {
     ok: true,
     url: await openApprovedExternal(ROSTER_SHEET_URL)
   }));
+  trustedHandle('songs:weekly', async (input) => {
+    try { return await presenceManager.weeklySongs(input); }
+    catch (error) { return { error: error.message }; }
+  });
   trustedHandle('presence:state', () => presenceManager.publicState());
   trustedHandle('presence:pair', async (settings) => {
     if (!isPlainObject(settings)) throw new Error('配對資料格式不正確');
@@ -2344,7 +2445,7 @@ function registerIpc() {
     return presenceManager.saveAssignments(assignments);
   });
   trustedHandle('host:utmost-today', async () => {
-    try { return await fetchUtmostToday(); }
+    try { return await devotionalToday(mainWindow); }
     catch (error) { return { ok: false, body: '', error: error.message }; }
   });
   trustedHandle('host:scripture-current', async () => scriptureConfigFrom(await readConfig()));
@@ -2559,7 +2660,7 @@ async function createWindow() {
   const window = new BrowserWindow({
     ...initialBounds,
     minWidth: Math.min(minimum.width, size.width), minHeight: Math.min(minimum.height, size.height),
-    backgroundColor: '#000000', title: '靈修封面', autoHideMenuBar: true,
+    backgroundColor: '#000000', title: '投影主畫面｜靈修班主持助手', autoHideMenuBar: true,
     icon: APP_ICON_PATH,
     frame: false,
     acceptFirstMouse: true,
@@ -2577,7 +2678,7 @@ async function createWindow() {
   mainWindowAspectRatio = 16 / 9;
   window.setAspectRatio(16 / 9);
   window.removeMenu();
-  if (LOCAL_TRIAL) window.setTitle('靈修封面・本機試用');
+  if (LOCAL_TRIAL) window.setTitle('投影主畫面｜靈修班主持助手・本機試用');
   attachCoordinatedWindowLayoutEvents(window, 'cover');
 
   const guardNavigation = (event, targetUrl) => {
@@ -2593,8 +2694,13 @@ async function createWindow() {
     catch {}
     return { action: 'deny' };
   });
-  window.webContents.on('did-start-loading', () => updateHostWorshipPlayback(null));
-  window.webContents.on('render-process-gone', () => updateHostWorshipPlayback(null));
+  const resetProjection = () => {
+    projectionStage = null;
+    DevotionalDate.lock('');
+    updateHostWorshipPlayback(null);
+  };
+  window.webContents.on('did-start-loading', resetProjection);
+  window.webContents.on('render-process-gone', resetProjection);
   window.loadFile(RENDERER_ENTRY_PATH).catch((error) => console.error('載入主畫面失敗：', error));
 
   window.webContents.on('context-menu', (_e, params) => {
@@ -2609,7 +2715,12 @@ async function createWindow() {
   });
 
   window.webContents.once('did-finish-load', () => { checkLatestVersion(); });
+  window.on('close', event => {
+    if (!mayEndProjection(window)) event.preventDefault();
+  });
   window.on('closed', () => {
+    projectionStage = null;
+    DevotionalDate.lock('');
     updateHostWorshipPlayback(null);
     clearCoordinatedWindowLayoutTimer();
     stopMainWindowPointerMonitor();
@@ -2630,6 +2741,7 @@ function updateHostWorshipPlayback(value) {
 
 function scriptureConfigFrom(cfg) {
   return {
+    preparationTime: cfg?.preparationTime,
     date: String(cfg && cfg.scriptureDateKey || ''),
     scheduleEnabled: !cfg || cfg.scheduleEnabled !== false,
     book: String(cfg && cfg.scriptureBook || '').trim().slice(0, 40),
@@ -2668,7 +2780,7 @@ function openHostWindow() {
     minHeight: Math.min(420, height),
     x: Math.max(workArea.x, workArea.x + workArea.width - width - 18),
     y: Math.max(workArea.y, workArea.y + 18),
-    title: '靈修班主持台',
+    title: '主持台｜靈修班主持助手',
     backgroundColor: '#f7f1f5',
     icon: APP_ICON_PATH,
     autoHideMenuBar: true,
@@ -2681,7 +2793,7 @@ function openHostWindow() {
     }
   });
   hostWindow = window;
-  if (LOCAL_TRIAL) window.setTitle('靈修班主持台・本機試用');
+  if (LOCAL_TRIAL) window.setTitle('主持台｜靈修班主持助手・本機試用');
   startHostPresenceRefresh();
   window.removeMenu();
   attachCoordinatedWindowLayoutEvents(window, 'host');
@@ -2690,7 +2802,7 @@ function openHostWindow() {
     if (!isTrustedRendererUrl(targetUrl, HOST_ENTRY_PATH)) event.preventDefault();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  if (LOCAL_TRIAL) window.webContents.on('did-finish-load', () => window.setTitle('靈修班主持台・本機試用'));
+  if (LOCAL_TRIAL) window.webContents.on('did-finish-load', () => window.setTitle('主持台｜靈修班主持助手・本機試用'));
   window.loadFile(HOST_ENTRY_PATH).catch((error) => console.error('載入主持台失敗：', error));
   window.once('ready-to-show', () => {
     if (!window.isDestroyed()) {
@@ -2711,10 +2823,16 @@ function openHostWindow() {
 
 // ---------- 應用程式更新設定 ----------
 let updateInstallRequested = false;
-let windowsUpdateDownloadPromise = null;
+let appUpdateDownloadPromise = null;
 
-async function downloadWindowsUpdate(updater = autoUpdater) {
-  if (windowsUpdateDownloadPromise) return windowsUpdateDownloadPromise;
+// Squirrel cannot replace an app running from a disk image or App Translocation.
+function macNeedsInstallation() {
+  return process.platform === 'darwin' &&
+    (process.execPath.startsWith('/Volumes/') || process.execPath.includes('/AppTranslocation/'));
+}
+
+async function downloadAppUpdate(updater = autoUpdater) {
+  if (appUpdateDownloadPromise) return appUpdateDownloadPromise;
   const task = (async () => {
     const check = await updater.checkForUpdates();
     if (!check || !check.isUpdateAvailable) {
@@ -2723,24 +2841,22 @@ async function downloadWindowsUpdate(updater = autoUpdater) {
     await updater.downloadUpdate();
     return { ok: true };
   })();
-  windowsUpdateDownloadPromise = task;
+  appUpdateDownloadPromise = task;
   try {
     return await task;
   } finally {
-    if (windowsUpdateDownloadPromise === task) windowsUpdateDownloadPromise = null;
+    if (appUpdateDownloadPromise === task) appUpdateDownloadPromise = null;
   }
 }
 
 function requestUpdateInstallation(platform = process.platform, updater = autoUpdater) {
-  if (platform === 'darwin') {
-    return { ok: false, manual: true, error: 'macOS 請從 GitHub Releases 手動安裝更新。' };
-  }
   if (updateInstallRequested) return { ok: true, alreadyRequested: true };
   updateInstallRequested = true;
   try {
     // Windows 更新使用靜默模式，避免 assisted NSIS 安裝視窗在完成後
     // 又被使用者誤認為尚未更新；安裝完成後強制重新啟動新版 App。
-    updater.quitAndInstall(true, true);
+    if (platform === 'darwin') updater.quitAndInstall();
+    else updater.quitAndInstall(true, true);
     return { ok: true };
   } catch (error) {
     updateInstallRequested = false;
@@ -2753,8 +2869,7 @@ function sendUpdate(channel, payload) {
     mainWindow.webContents.send(channel, payload);
 }
 function setupAutoUpdater() {
-  // 未簽章的 macOS 應用程式不使用原生更新器，改由 GitHub Releases 手動安裝。
-  if (process.platform === 'darwin') return;
+  if (macNeedsInstallation()) return;
   autoUpdater.autoDownload = false;
   // 只在使用者明確要求時安裝，避免已下載的安裝程式在之後每次退出時再度啟動。
   autoUpdater.autoInstallOnAppQuit = false;
@@ -2771,7 +2886,7 @@ function setupAutoUpdater() {
 
 // ---------- 啟動時比對 GitHub Releases 版本 ----------
 const RELEASES_API = 'https://api.github.com/repos/Living-water-church-chiayi/zoomshare/releases/latest';
-const RELEASES_PAGE = 'https://github.com/Living-water-church-chiayi/zoomshare/releases/latest';
+const RELEASES_PAGE = 'https://github.com/Living-water-church-chiayi/zoomshare/releases';
 function versionParts(value) {
   const match = String(value || '').trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/);
   return match ? match.slice(1, 4).map((part) => parseInt(part || '0', 10)) : null;
@@ -2788,9 +2903,22 @@ function isNewerVersion(candidate, current) {
 }
 async function fetchLatestReleaseInfo() {
   const release = await httpGetJson(RELEASES_API);
-  const version = String((release && release.tag_name) || '').replace(/^v/i, '').trim();
+  const tag = String((release && release.tag_name) || '').trim();
+  const version = tag.replace(/^v/i, '');
   if (!versionParts(version)) throw new Error('GitHub Release 版本格式不正確');
-  return { version, available: isNewerVersion(version, app.getVersion()), url: RELEASES_PAGE };
+  const newer = isNewerVersion(version, app.getVersion());
+  if (process.platform !== 'darwin') return { version, available: newer, url: RELEASES_PAGE + '/latest' };
+  const uploaded = new Set((Array.isArray(release.assets) ? release.assets : [])
+    .filter(asset => asset?.state === 'uploaded' && asset.size > 0)
+    .map(asset => asset.name));
+  const hasInstaller = uploaded.has('latest-mac.yml') &&
+    uploaded.has('Class-Host-Assistant-' + version + '-universal.zip');
+  return {
+    version,
+    available: newer && hasInstaller,
+    pending: newer && !hasInstaller,
+    url: hasInstaller ? RELEASES_PAGE + '/tag/' + encodeURIComponent(tag) : ''
+  };
 }
 async function checkLatestVersion() {
   try {
@@ -2800,7 +2928,9 @@ async function checkLatestVersion() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(APP_ICON_PATH);
   configureRendererPermissions(session.defaultSession);
+  DevotionalDate.configure((await readConfig()).preparationTime);
   registerIpc();
   presenceManager.on('state', sendPresenceState);
   await ensureWritableYtDlp();
@@ -2828,7 +2958,21 @@ app.whenReady().then(async () => {
     }
   });
 });
-app.on('before-quit', () => {
+let waitingToQuit = false;
+app.on('before-quit', (event) => {
+  if (!mayEndProjection(mainWindow)) { event.preventDefault(); return; }
+  exitConfirmed = true;
+  if (configWriteQueue || presenceManager.assignmentSaveQueue) {
+    event.preventDefault();
+    if (!waitingToQuit) {
+      waitingToQuit = true;
+      Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]).then(() => {
+        waitingToQuit = false;
+        app.quit();
+      });
+    }
+    return;
+  }
   closeNativeAudio();
   stopHostPresenceRefresh();
   presenceManager.stop();

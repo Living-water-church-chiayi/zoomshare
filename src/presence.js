@@ -7,11 +7,13 @@ const fsp = require('fs/promises');
 const path = require('path');
 const WebSocket = require('ws');
 const DevotionalDate = require('./devotional-date');
+const { normalizeAssignment } = require('./assignment-shared');
 
 const EMPTY_SNAPSHOT = Object.freeze({ status: 'idle', meetingNumber: '', meetingUuid: '', peakParticipants: 0, participants: [] });
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const SCHEDULE_CACHE_TTL_MS = 5 * 60 * 1000;
 const APP_TIME_ZONE = 'Asia/Taipei';
+const EXPIRED_PAIRING = '裝置配對已失效，請重新配對';
 
 function appDateKey(date = new Date()) {
   return DevotionalDate.dateKey(date, APP_TIME_ZONE);
@@ -124,14 +126,12 @@ function validAssignmentStats(value) {
       lastReadDate: String(stats.lastReadDate || '').slice(0, 10)
     };
   }
-  const current = value.currentAssignment && typeof value.currentAssignment === 'object' ? value.currentAssignment : {};
-  const ids = (items, maximum) => [...new Set((Array.isArray(items) ? items : []).map((item) => String(item || '').trim()).filter(Boolean))].slice(0, maximum);
   return {
     date: String(value.date || '').slice(0, 10),
     weekStart: String(value.weekStart || '').slice(0, 10),
     yesterday: String(value.yesterday || '').slice(0, 10),
     memberStats,
-    currentAssignment: { scripture: ids(current.scripture, 20), utmost: ids(current.utmost, 4) }
+    currentAssignment: normalizeAssignment(value.currentAssignment)
   };
 }
 
@@ -174,6 +174,8 @@ class PresenceManager extends EventEmitter {
     this.connectedOnce = false;
     this.bootstrapRefreshPromise = null;
     this.bootstrapGeneration = 0;
+    this.assignmentSaveQueue = null;
+    this.assignmentDraft = null;
     this.scheduleExpiryTimer = null;
     this.stopped = true;
     this.state = {
@@ -241,7 +243,13 @@ class PresenceManager extends EventEmitter {
   }
 
   publicState() {
-    return JSON.parse(JSON.stringify({ ...this.state, localTrial: this.localTrial }));
+    const state = { ...this.state, localTrial: this.localTrial };
+    const draft = this.assignmentDraft;
+    if (draft && draft.date === appDateKey()) {
+      state.assignmentStats = { ...state.assignmentStats, date: draft.date, currentAssignment: draft.currentAssignment };
+      state.assignmentError = draft.error;
+    }
+    return JSON.parse(JSON.stringify(state));
   }
 
   publish(patch = {}) {
@@ -295,15 +303,24 @@ class PresenceManager extends EventEmitter {
     this.stopped = true;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    this.reconnectAttempt = 0;
     this.connectedOnce = false;
     this.bootstrapGeneration += 1;
     this.bootstrapRefreshPromise = null;
+    this.assignmentDraft = null;
     clearTimeout(this.scheduleExpiryTimer);
     this.scheduleExpiryTimer = null;
     if (this.socket) {
       try { this.socket.close(1000, 'app closing'); } catch {}
       this.socket = null;
     }
+  }
+
+  expirePairing() {
+    this.stop();
+    // Daily data keeps its normal expiry while waiting for a new pairing.
+    this.armScheduleExpiry();
+    this.publish({ connection: 'error', error: EXPIRED_PAIRING, stale: true });
   }
 
   async pair({ serviceUrl, installKey, label }) {
@@ -389,40 +406,96 @@ class PresenceManager extends EventEmitter {
     this.persistCache().catch(() => {});
   }
 
-  async saveAssignments({ date, scripture, utmost }) {
-    if (this.localTrial) {
-      if (date !== appDateKey()) throw new Error('只能安排目前靈修日期的閱讀');
-      const assignmentStats = validAssignmentStats({
-        ...this.state.assignmentStats, date, currentAssignment: { scripture, utmost }
-      });
-      await writePrivateJson(path.join(app.getPath('userData'), 'trial-assignments.json'), assignmentStats);
-      this.publish({ assignmentStats });
-      return this.publicState();
+  async weeklySongs(input) {
+    const day = appDateKey();
+    const device = this.device;
+    if (!device || this.localTrial) {
+      const Songs = require('./song-history');
+      const file = path.join(app.getPath('userData'), this.localTrial ? 'trial-songs.json' : 'local-songs.json');
+      let history = {};
+      try { history = JSON.parse(await fsp.readFile(file, 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (input) {
+        history = Songs.select(history, day, input);
+        await writePrivateJson(file, history);
+      }
+      return { local: true, ...Songs.summary(history, day) };
     }
-    if (!this.device) throw new Error('裝置尚未配對');
-    const response = await fetch(`${this.device.serviceUrl}/v1/assignments`, {
+    const response = await fetch(device.serviceUrl + '/v1/songs', {
+      method: input ? 'POST' : 'GET',
+      headers: { authorization: 'Bearer ' + device.token, 'x-reading-date': day, 'content-type': 'application/json' },
+      body: input ? JSON.stringify(input) : undefined, signal: AbortSignal.timeout(10000)
+    });
+    if (response.status === 404) throw new Error('共用服務尚未支援選曲紀錄');
+    const result = await responseJsonLimited(response);
+    if (!response.ok || !result.ok) throw new Error(result.error || '共用選曲同步失敗');
+    return result;
+  }
+
+  async saveAssignments({ date, scripture, utmost }) {
+    if (date !== appDateKey()) throw new Error('只能安排目前靈修日期的閱讀');
+    if (!this.localTrial && !this.device) throw new Error('裝置尚未配對');
+    if (!this.localTrial && this.stopped && this.state.connection === 'error') throw new Error(this.state.error);
+    const device = this.device;
+    const generation = this.bootstrapGeneration;
+    const draft = { date, currentAssignment: normalizeAssignment({ scripture, utmost }), error: '' };
+    this.assignmentDraft = draft;
+    this.publish();
+    const save = (this.assignmentSaveQueue || Promise.resolve()).then(async () => {
+      // A newer complete selection can replace a write that has not started yet.
+      if (this.assignmentDraft !== draft || date !== appDateKey()) return this.publicState();
+      let assignmentStats;
+      try {
+        assignmentStats = await this.writeAssignments(draft, device);
+      } catch (error) {
+        if (this.assignmentDraft !== draft || date !== appDateKey()) return this.publicState();
+        draft.error = `閱讀安排未儲存：${error.message}`;
+        this.publish();
+        throw error;
+      }
+      if (generation !== this.bootstrapGeneration || date !== appDateKey()) return this.publicState();
+      if (this.assignmentDraft === draft) this.assignmentDraft = null;
+      this.publish({ assignmentStats });
+      if (!this.localTrial) await this.persistCache().catch(() => {});
+      return this.publicState();
+    });
+    const tracked = save.catch(() => {}).finally(() => {
+      if (this.assignmentSaveQueue === tracked) this.assignmentSaveQueue = null;
+    });
+    this.assignmentSaveQueue = tracked;
+    return save;
+  }
+
+  async writeAssignments({ date, currentAssignment }, device) {
+    if (this.localTrial) {
+      const assignmentStats = validAssignmentStats({ ...this.state.assignmentStats, date, currentAssignment });
+      await writePrivateJson(path.join(app.getPath('userData'), 'trial-assignments.json'), assignmentStats);
+      return assignmentStats;
+    }
+    const response = await fetch(`${device.serviceUrl}/v1/assignments`, {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${this.device.token}`,
+        authorization: `Bearer ${device.token}`,
+        'x-reading-date': date,
         'content-type': 'application/json'
       },
-      body: JSON.stringify({ date, scripture, utmost }),
+      body: JSON.stringify({ date, ...currentAssignment }),
       signal: AbortSignal.timeout(15_000)
     });
     const data = await responseJsonLimited(response);
     if (!response.ok || !data.ok) throw new Error(data.error || `更新閱讀安排失敗（HTTP ${response.status}）`);
-    const assignmentStats = validAssignmentStats(data.assignmentStats);
-    this.publish({ assignmentStats, error: '' });
-    this.persistCache().catch(() => {});
-    return this.publicState();
+    return validAssignmentStats(data.assignmentStats);
   }
 
   async fetchBootstrap(device, generation) {
     if (!device) throw new Error('裝置尚未配對');
+    if (this.stopped && this.state.connection === 'error') throw new Error(this.state.error);
+    const requestedDay = appDateKey();
+    const assignmentStatsAtRequest = this.state.assignmentStats;
     let response;
     try {
       response = await fetch(`${device.serviceUrl}/v1/bootstrap`, {
-        headers: { authorization: `Bearer ${device.token}` },
+        headers: { 'x-reading-date': requestedDay, authorization: `Bearer ${device.token}` },
         signal: AbortSignal.timeout(20_000)
       });
     } catch (error) {
@@ -430,13 +503,21 @@ class PresenceManager extends EventEmitter {
       this.publish({ error: `同步失敗：${error.message}`, stale: true });
       throw error;
     }
-    const data = await responseJsonLimited(response);
+    const data = response.status === 401 ? null : await responseJsonLimited(response);
     if (generation !== this.bootstrapGeneration || device !== this.device) return this.publicState();
+    if (response.status === 401) {
+      this.expirePairing();
+      throw new Error(EXPIRED_PAIRING);
+    }
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || `同步失敗（HTTP ${response.status}）`);
-      if (response.status === 401) this.publish({ connection: 'error', error: '裝置配對已失效，請重新配對' });
-      else this.publish({ error: error.message, stale: true });
+      this.publish({ error: error.message, stale: true });
       throw error;
+    }
+    if (requestedDay !== appDateKey()) return this.publicState();
+    // A slow bootstrap may return the assignment from before a successful save.
+    if (assignmentStatsAtRequest !== this.state.assignmentStats && this.state.assignmentStats.date === appDateKey()) {
+      data.assignmentStats = this.state.assignmentStats;
     }
     this.applyBootstrap(data);
     return this.publicState();
@@ -485,6 +566,7 @@ class PresenceManager extends EventEmitter {
       maxPayload: MAX_RESPONSE_BYTES
     });
     this.socket = socket;
+    let rejectedStatus = 0;
     socket.on('open', () => {
       if (this.socket !== socket) return;
       const reconnected = this.connectedOnce;
@@ -501,10 +583,18 @@ class PresenceManager extends EventEmitter {
       } catch {}
     });
     socket.on('error', (error) => {
-      if (this.socket === socket) this.publish({ connection: 'offline', error: `即時連線中斷：${error.message}` });
+      if (this.socket !== socket) return;
+      const detail = rejectedStatus ? `HTTP ${rejectedStatus}` : error.message;
+      this.publish({ connection: 'offline', error: `即時連線中斷：${detail}` });
     });
     socket.on('unexpected-response', (_request, response) => {
-      if (response.statusCode === 401) this.publish({ connection: 'error', error: '裝置配對已失效，請重新配對' });
+      if (this.socket === socket && response.statusCode === 401) {
+        this.expirePairing();
+        return;
+      }
+      // Handling this event makes ws leave the failed handshake open until we abort it.
+      rejectedStatus = response.statusCode;
+      socket.terminate();
     });
     socket.on('close', () => {
       if (this.socket !== socket) return;
@@ -512,7 +602,10 @@ class PresenceManager extends EventEmitter {
       if (this.stopped) return;
       if (this.state.connection !== 'error') this.publish({ connection: 'offline' });
       const delay = Math.min(30_000, 1000 * (2 ** Math.min(this.reconnectAttempt++, 5))) + Math.floor(Math.random() * 500);
-      this.reconnectTimer = setTimeout(() => this.connect(), delay);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        this.connect();
+      }, delay);
     });
   }
 }

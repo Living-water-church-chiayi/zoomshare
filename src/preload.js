@@ -4,6 +4,9 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
+  sendStage: (stage) => ipcRenderer.send('stage:state', stage),
+  onStageAction: (fn) => ipcRenderer.on('stage:action', (_event, action) => fn(action)),
+  weeklySongs: (input) => ipcRenderer.invoke('songs:weekly', input),
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (cfg) => ipcRenderer.invoke('config:set', cfg),
   saveBackground: (srcPath) => ipcRenderer.invoke('bg:save', srcPath),
@@ -45,6 +48,11 @@ contextBridge.exposeInMainWorld('api', {
   publishWorshipPlayback: (state) => ipcRenderer.send('worship:playback', state),
   scheduleToday: (url, options) => ipcRenderer.invoke('schedule:today', url, options),
   clearExpiredScheduleCache: () => ipcRenderer.invoke('schedule:clear-expired'),
+  onDevotional: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('devotional:changed', listener);
+    return () => ipcRenderer.removeListener('devotional:changed', listener);
+  },
   utmostToday: () => ipcRenderer.invoke('utmost:today'),
   biblePassage: (ref) => ipcRenderer.invoke('bible:passage', ref),
   setWindowMode: (mode) => ipcRenderer.invoke('win:mode', mode),

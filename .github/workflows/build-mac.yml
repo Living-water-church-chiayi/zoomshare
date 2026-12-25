@@ -1,11 +1,8 @@
 name: Build macOS universal (.dmg + .zip)
 
-# A published Windows release triggers the matching universal Mac build.
-# Manual runs are still available; duplicate assets are detected before work starts.
+# Use a draft release. Local Developer ID builds can upload to the same draft.
 on:
   workflow_dispatch: {}
-  release:
-    types: [published]
 
 permissions:
   contents: write
@@ -44,17 +41,16 @@ jobs:
           fi
 
           expected_assets=(
-            "Lingxiu-Cover-$version-universal.dmg"
-            "Lingxiu-Cover-$version-universal.dmg.blockmap"
-            "Lingxiu-Cover-$version-universal.zip"
-            "Lingxiu-Cover-$version-universal.zip.blockmap"
+            "Class-Host-Assistant-$version-universal.dmg"
+            "Class-Host-Assistant-$version-universal.dmg.blockmap"
+            "Class-Host-Assistant-$version-universal.zip"
+            "Class-Host-Assistant-$version-universal.zip.blockmap"
             "latest-mac.yml"
           )
 
           if ! remote_assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null)"; then
-            echo "No existing $tag release; electron-builder will create it."
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "Create the release draft first." >&2
+            exit 1
           fi
 
           found=0
@@ -88,121 +84,31 @@ jobs:
         if: steps.preflight.outputs.should_build == 'true'
         run: bash scripts/setup-mac.sh
 
-      - name: Select macOS signing mode
+      - name: Sign and notarize universal application
         if: steps.preflight.outputs.should_build == 'true'
-        shell: bash
         env:
-          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          MAC_APPLE_ID: ${{ secrets.APPLE_ID }}
-          MAC_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          MAC_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          MAC_SELF_SIGNED_CSC_LINK: ${{ secrets.MAC_SELF_SIGNED_CSC_LINK }}
-          MAC_SELF_SIGNED_CSC_KEY_PASSWORD: ${{ secrets.MAC_SELF_SIGNED_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          if [[ -n "${MAC_CSC_LINK:-}" && -n "${MAC_CSC_KEY_PASSWORD:-}" \
-                && -n "${MAC_APPLE_ID:-}" && -n "${MAC_APPLE_APP_SPECIFIC_PASSWORD:-}" \
-                && -n "${MAC_APPLE_TEAM_ID:-}" ]]; then
-            echo "MAC_SIGNING_MODE=developer-id" >> "$GITHUB_ENV"
-            echo "CSC_LINK=$MAC_CSC_LINK" >> "$GITHUB_ENV"
-            echo "CSC_KEY_PASSWORD=$MAC_CSC_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "APPLE_ID=$MAC_APPLE_ID" >> "$GITHUB_ENV"
-            echo "APPLE_APP_SPECIFIC_PASSWORD=$MAC_APPLE_APP_SPECIFIC_PASSWORD" >> "$GITHUB_ENV"
-            echo "APPLE_TEAM_ID=$MAC_APPLE_TEAM_ID" >> "$GITHUB_ENV"
-            echo "Using Developer ID signing with Apple notarization."
-          elif [[ -n "${MAC_SELF_SIGNED_CSC_LINK:-}" && -n "${MAC_SELF_SIGNED_CSC_KEY_PASSWORD:-}" ]]; then
-            echo "MAC_SIGNING_MODE=self-signed" >> "$GITHUB_ENV"
-            echo "Using stable self-signed macOS signing without notarization."
-          else
-            echo "Mac releases require either Developer ID secrets or stable self-signed signing secrets." >&2
-            exit 1
-          fi
+          : "${CSC_LINK:?Developer ID required}" "${CSC_KEY_PASSWORD:?required}"
+          : "${APPLE_ID:?required}" "${APPLE_APP_SPECIFIC_PASSWORD:?required}" "${APPLE_TEAM_ID:?required}"
+          npx electron-builder --mac --universal --publish never -c.forceCodeSigning=true -c.mac.notarize=true -c.dmg.sign=true
+          app_path="dist/mac-universal/靈修班主持助手.app"
+          codesign --verify --deep --strict "$app_path"
+          details="$(codesign -dv --verbose=4 "$app_path" 2>&1)"
+          grep -Fq 'Authority=Developer ID Application:' <<< "$details"
+          grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details"
+          xcrun stapler validate "$app_path"
+          spctl --assess --type execute "$app_path"
 
-      - name: Import stable self-signed signing certificate
+      - name: Upload verified Mac files to draft
         if: steps.preflight.outputs.should_build == 'true'
-        shell: bash
-        env:
-          MAC_SELF_SIGNED_CSC_LINK: ${{ secrets.MAC_SELF_SIGNED_CSC_LINK }}
-          MAC_SELF_SIGNED_CSC_KEY_PASSWORD: ${{ secrets.MAC_SELF_SIGNED_CSC_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ "${MAC_SIGNING_MODE:-}" != "self-signed" ]]; then
-            echo "Skipping self-signed certificate import for signing mode: ${MAC_SIGNING_MODE:-unknown}"
-            exit 0
-          fi
-
-          keychain_password="$(openssl rand -hex 24)"
-          keychain_path="$RUNNER_TEMP/lingxiu-self-signed.keychain-db"
-          certificate_path="$RUNNER_TEMP/lingxiu-self-signed.p12"
-          certificate_pem="$RUNNER_TEMP/lingxiu-self-signed.pem"
-
-          printf '%s' "$MAC_SELF_SIGNED_CSC_LINK" | base64 -D > "$certificate_path"
-          security create-keychain -p "$keychain_password" "$keychain_path"
-          security set-keychain-settings -lut 21600 "$keychain_path"
-          security unlock-keychain -p "$keychain_password" "$keychain_path"
-          openssl pkcs12 -legacy -in "$certificate_path" -clcerts -nokeys \
-            -out "$certificate_pem" -passin "pass:$MAC_SELF_SIGNED_CSC_KEY_PASSWORD"
-          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$certificate_pem"
-
-          security import "$certificate_path" -k "$keychain_path" -P "$MAC_SELF_SIGNED_CSC_KEY_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path"
-          security list-keychains -d user -s "$keychain_path" login.keychain-db
-
-          if ! security find-identity -v -p codesigning | grep -Fq 'Lingxiu Cover Stable Signing'; then
-            echo "Stable self-signed signing identity was not imported successfully." >&2
-            exit 1
-          fi
-          echo "CSC_NAME=Lingxiu Cover Stable Signing" >> "$GITHUB_ENV"
-
-      - name: Build and publish universal macOS artifacts
-        if: steps.preflight.outputs.should_build == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$MAC_SIGNING_MODE" == "developer-id" ]]; then
-            echo "Developer ID signing and Apple notarization are enabled."
-            npx electron-builder --mac --universal --publish always -c.mac.notarize=true
-          elif [[ "$MAC_SIGNING_MODE" == "self-signed" ]]; then
-            echo "Stable self-signed signing is enabled; notarization and timestamping are disabled."
-            env -u CSC_LINK -u CSC_KEY_PASSWORD \
-              npx electron-builder --mac --universal --publish always \
-                -c.mac.notarize=false \
-                -c.mac.timestamp=none
-          else
-            echo "Unknown macOS signing mode: ${MAC_SIGNING_MODE:-}" >&2
-            exit 1
-          fi
-
-      - name: Verify stable macOS code signatures
-        if: steps.preflight.outputs.should_build == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app_path="dist/mac-universal/靈修封面.app"
-          test -d "$app_path" || { echo "Packaged app is missing: $app_path" >&2; exit 1; }
-
-          verify_item() {
-            local item="$1"
-            local details
-            codesign --verify --strict --verbose=2 "$item"
-            details="$(codesign -dv --verbose=4 "$item" 2>&1)"
-            echo "$details" | sed -n '1,40p'
-            if grep -Fq 'Signature=adhoc' <<< "$details"; then
-              echo "Ad-hoc signature is not allowed in public macOS artifacts: $item" >&2
-              exit 1
-            fi
-            if [[ "$MAC_SIGNING_MODE" == "self-signed" ]] && ! grep -Fq 'Authority=Lingxiu Cover Stable Signing' <<< "$details"; then
-              echo "Self-signed artifact is not signed by Lingxiu Cover Stable Signing: $item" >&2
-              exit 1
-            fi
-          }
-
-          verify_item "$app_path"
-          while IFS= read -r helper_app; do
-            verify_item "$helper_app"
-          done < <(find "$app_path/Contents/Frameworks" -maxdepth 1 -type d -name '*.app' -print | sort)
-
-          for helper in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player; do
-            verify_item "$app_path/Contents/Resources/bin/$helper"
-          done
+          tag="v$(node -p "require('./package.json').version")"
+          test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
+          gh release upload "$tag" dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml

@@ -1,6 +1,14 @@
 @font-face { font-family: 'SHSans-Bold';    src: url('fonts/SourceHanSansTC-Bold.otf')    format('opentype'); font-display: swap; }
 @font-face { font-family: 'SHSans-Heavy';   src: url('fonts/SourceHanSansTC-Heavy.otf')   format('opentype'); font-display: swap; }
 @font-face { font-family: 'SHSerif-Bold';    src: url('fonts/SourceHanSerifTC-Bold.otf')    format('opentype'); font-display: swap; }
+@font-face { font-family: 'TW-Kai'; src: url('fonts/TW-Kai.ttf') format('truetype'); font-display: swap; }
+@font-face {
+  font-family: 'Manual-Latin';
+  src: url('fonts/SourceHanSerifTC-Bold.otf') format('opentype');
+  unicode-range: U+0041-005A, U+0061-007A, U+00C0-024F;
+  font-weight: 700;
+  font-display: swap;
+}
 
 :root {
   --ui-mac: -apple-system, 'SF Pro Text', 'SF Pro', 'PingFang TC', 'Helvetica Neue', sans-serif;
@@ -341,6 +349,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
   cursor: pointer;
   transition: transform .1s ease, border-color .14s ease, box-shadow .14s ease;
 }
+.flow-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .flow-btn svg {
   width: max(var(--flow-icon-min-size, 19px), 2.45cqh);
   height: max(var(--flow-icon-min-size, 19px), 2.45cqh);
@@ -574,6 +583,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
   will-change: opacity, transform;
 }
 .flow-screen:is([data-step="scripture"], [data-step="utmost"]) .flow-footer.footer-visible,
+.flow-screen:is([data-step="scripture"], [data-step="utmost"]) .flow-footer:has(:focus-visible),
 .flow-screen:is([data-step="scripture"], [data-step="utmost"]).footer-visible .flow-footer {
   opacity: 1;
   transform: translate(-50%, 0);
@@ -582,6 +592,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 .utmost-sheet {
   --utmost-scale: 1;
   --utmost-text-size: calc(2.08cqh * var(--utmost-scale));
+  --utmost-body-font: 'SHSans-Bold', var(--ui);
   width: 100%;
   padding: calc(2.45cqh * var(--utmost-scale)) calc(2.65cqh * var(--utmost-scale)) calc(2.2cqh * var(--utmost-scale));
   color: var(--ink);
@@ -613,6 +624,44 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
   line-height: 1.22;
   letter-spacing: -.015em;
   overflow-wrap: anywhere;
+}
+.reader-cue {
+  display: flex;
+  align-items: center;
+  background: #e1f3f1;
+  color: #084e50;
+  font: 800 calc(1.84cqh * var(--utmost-scale))/1.25 var(--ui);
+  font-variant-numeric: tabular-nums;
+  border-radius: .32em;
+  padding-right: .55em;
+  overflow-wrap: anywhere;
+}
+.reader-ordinal {
+  flex: none;
+  white-space: nowrap;
+  padding: .1em .5em;
+  border-radius: .32em;
+  background: #005959;
+  color: white;
+  font-weight: 900;
+}
+.utmost-reader-guide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(.36cqh * var(--utmost-scale));
+}
+.utmost-heading.has-reader-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  column-gap: calc(.8cqh * var(--utmost-scale));
+}
+.has-reader-pair .utmost-kicker { text-wrap: balance; }
+.has-reader-pair .reader-cue { word-spacing: -.08em; }
+.has-reader-pair .utmost-reader-guide {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: center;
 }
 .utmost-verse-card {
   margin-bottom: calc(.88cqh * var(--utmost-scale));
@@ -654,7 +703,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 }
 .utmost-body {
   color: var(--ink);
-  font-family: 'SHSans-Bold', var(--ui);
+  font-family: var(--utmost-body-font);
   font-size: var(--utmost-text-size);
   font-weight: 700;
   line-height: 1.58;
@@ -662,6 +711,12 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 }
 .utmost-paragraph {
   text-indent: 2em;
+}
+.utmost-stop {
+  text-decoration: underline #bf551b .12em;
+  text-underline-offset: .14em;
+  text-decoration-skip-ink: none;
+  background: linear-gradient(transparent 67%, #ffe6cc 67%);
 }
 .utmost-paragraph + .utmost-paragraph {
   margin-top: calc(.54cqh * var(--utmost-scale));
@@ -807,7 +862,7 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   pointer-events: none;
   transition: background .15s, transform .18s, opacity .18s;
 }
-.worship-back.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.worship-back.show, .worship-back:focus-visible { opacity: 1; transform: translateY(0); pointer-events: auto; }
 .worship-back:hover { background: #fff; transform: translateY(-1px); box-shadow: 0 7px 16px rgba(47,41,51,.16); }
 .worship-back:active { transform: scale(1.04); }
 .worship-controls {
@@ -820,7 +875,7 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   align-items: center;
   gap: 2px 10px;
   padding: 9px 16px 8px;
-  background: rgba(24,22,27,.3);
+  background: rgba(24,22,27,.82);
   border: 1px solid rgba(255,255,255,.1);
   border-radius: 18px;
   box-shadow: 0 4px 16px rgba(0,0,0,.1);
@@ -832,6 +887,7 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   pointer-events: none;
 }
 .worship-controls.show { opacity: 1; pointer-events: auto; transform: translateY(0); }
+.worship-controls:has(:focus-visible) { opacity: 1; pointer-events: auto; transform: translateY(0); }
 .worship-controls .wbtn {
   font-family: var(--ui);
   font-size: 13px;
@@ -886,11 +942,6 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   color: rgba(255,255,255,.9);
   border-color: rgba(255,255,255,.12);
 }
-.worship-controls .worship-next-btn:hover {
-  background: rgba(255,255,255,.22);
-  color: #fff;
-  border-color: rgba(255,255,255,.32);
-}
 .worship-controls .wbtn:hover { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.24); }
 .worship-controls .worship-next-btn:hover {
   background: rgba(255,255,255,.22);
@@ -905,20 +956,32 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.worship-timeline { grid-column: 1 / -1; min-width: 0; padding-inline: 10px; }
-.worship-range-caption { display: flex; justify-content: space-between; gap: 12px; color: rgba(255,255,255,.8); font: 400 11px/1.4 var(--ui); }
-.worship-range-caption > span:last-child { color: rgba(255,255,255,.56); }
-.worship-timeline-track { position: relative; height: 32px; touch-action: none; }
-.worship-timeline-track::before { content: ''; position: absolute; inset: 20px 0 auto; height: 3px; border-radius: 3px; background: rgba(255,255,255,.22); }
-.worship-range-selection { position: absolute; top: 20px; height: 3px; border-radius: 3px; background: #d2bb91; pointer-events: none; }
-.worship-controls .wseek { appearance: none; -webkit-appearance: none; position: absolute; inset: 9px 0 auto; width: 100%; height: 25px; margin: 0; background: transparent; cursor: pointer; }
+.worship-timeline { grid-column: 1 / -1; min-width: 0; }
+.worship-range-caption { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 5px; color: #fff; font: 500 12px/1.4 var(--ui); font-variant-numeric: tabular-nums; }
+.worship-range-caption > span:last-child { color: #e3dfe7; }
+.worship-timeline-track { position: relative; height: 38px; margin-inline: 34px; touch-action: none; }
+.worship-timeline-track::before { content: ''; position: absolute; inset: 26px 0 auto; height: 3px; border-radius: 3px; background: rgba(255,255,255,.38); }
+.worship-range-selection { position: absolute; top: 26px; height: 3px; border-radius: 3px; background: #f3d496; pointer-events: none; }
+.worship-controls .wseek { appearance: none; -webkit-appearance: none; position: absolute; inset: 15px -5px auto; width: calc(100% + 10px); height: 25px; margin: 0; background: transparent; cursor: pointer; }
 .wseek::-webkit-slider-runnable-track { height: 3px; background: transparent; }
 .wseek::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: #fff; margin-top: -3.5px; }
-.worship-marker { position: absolute; top: 0; width: 30px; height: 32px; padding: 0; border: 0; background: transparent; color: #f3dfb8; transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
-.worship-marker::before { content: ''; position: absolute; left: 14px; top: 14px; width: 2px; height: 16px; background: currentColor; }
-.worship-marker span { position: absolute; top: 0; left: 5px; display: grid; place-items: center; width: 20px; height: 14px; color: currentColor; font: 600 10px/1 var(--ui); }
-.marker-out { color: #b7d0cd; }
-.worship-marker:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
+.worship-marker { position: absolute; top: 0; width: 34px; height: 38px; padding: 0; border: 0; background: transparent; color: #ffdfa3; cursor: ew-resize; touch-action: none; user-select: none; }
+.worship-marker::before { content: ''; position: absolute; top: 14px; width: 3px; height: 22px; background: currentColor; }
+.worship-marker span { position: absolute; inset: 0 0 auto; display: grid; place-items: center; height: 18px; background: currentColor; border-radius: 5px; -webkit-text-fill-color: #18161b; font: 750 11px/1 var(--ui); }
+/* Keep each grip outside its boundary so even a one-second selection has two targets. */
+.marker-in { transform: translateX(calc(-100% + 2px)); }
+.marker-in::before { right: 1px; }
+.marker-out { color: #aff0e3; transform: translateX(-2px); }
+.marker-out::before { left: 1px; }
+.worship-marker:is(:hover, .previewing, :focus-visible) span { box-shadow: 0 0 0 1px #18161b, 0 0 0 2px #fff; }
+@media (prefers-reduced-motion: no-preference) {
+  .worship-marker span { transition: transform 100ms ease-out; }
+  .worship-marker:active span { transform: translateY(-2px) scale(1.05); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .worship-controls, .worship-back, .toolbar, .flow-footer, .settings-backdrop, .settings { transition: none !important; animation: none !important; }
+}
+.worship-controls :focus-visible, .worship-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
 .worship-marker:disabled { opacity: .35; cursor: default; }
 .worship-clock { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .worship-time-divider { color: #b6aeb9; font: 12px var(--ui); }
@@ -957,7 +1020,9 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   transition: opacity .3s ease, transform .3s cubic-bezier(.32,.72,0,1);
   pointer-events: none;
 }
-.toolbar.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.toolbar.show, .toolbar:has(:focus-visible) { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.canvas:has(.worship-layer:not(.hidden), .flow-screen:not(.hidden)) + .toolbar { display: none; }
+.toolbar button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .toolbar button {
   flex: 0 0 auto;
   font-family: var(--ui);
@@ -1133,6 +1198,7 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
 }
 .settings-head h2 { color: #352d39; font-size: calc(22px * var(--settings-display-scale, 1)); line-height: 1.3; font-weight: 750; letter-spacing: .02em; }
 .settings-head p { margin-top: calc(5px * var(--settings-display-scale, 1)); color: var(--settings-muted); font-size: calc(11.5px * var(--settings-display-scale, 1)); font-weight: 400; }
+.settings-head p.has-error { color: #a22b33; font-weight: 600; }
 .settings-head .close {
   position: absolute;
   right: calc(23px * var(--settings-display-scale, 1));
@@ -1182,6 +1248,7 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: calc(26px * var(--settings-display-scale, 1)) calc(26px * var(--settings-display-scale, 1)) calc(30px * var(--settings-display-scale, 1));
   scrollbar-gutter: stable;
 }
@@ -1249,8 +1316,14 @@ body.plat-win .worship-layer { -webkit-app-region: drag; }
 .settings-section-disclosure > summary { min-height: calc(46px * var(--settings-display-scale, 1)); padding-inline: calc(13px * var(--settings-display-scale, 1)); border-radius: calc(10px * var(--settings-display-scale, 1)); background: var(--settings-soft); color: #514655; font-size: calc(14px * var(--settings-display-scale, 1)); font-weight: 600; }
 .settings-section-disclosure:last-child { margin-bottom: 0; border-bottom: 0; padding-bottom: 0; }
 .settings-reading-preview { clear: both; display: flex; flex-direction: column; gap: 8px; margin: calc(20px * var(--settings-display-scale, 1)) 0 calc(12px * var(--settings-display-scale, 1)); padding: calc(16px * var(--settings-display-scale, 1)); border-left: 3px solid #b09ab6; border-radius: calc(10px * var(--settings-display-scale, 1)); background: var(--settings-soft); color: var(--settings-muted); font-size: calc(11px * var(--settings-display-scale, 1)); }
-.settings-reading-preview #refPreview { color: var(--settings-accent); font-size: calc(16px * var(--settings-display-scale, 1)); font-weight: 650; }
+.settings-reading-preview strong { overflow-wrap: anywhere; color: var(--settings-accent); font-size: calc(16px * var(--settings-display-scale, 1)); font-weight: 650; }
 .settings .settings-spaced-label { margin-top: calc(22px * var(--settings-display-scale, 1)); }
+#btnScheduleNow[aria-busy="true"] { cursor: wait; opacity: .78; }
+#btnScheduleNow:focus-visible { outline: 2px solid var(--settings-accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  #btnScheduleNow span { display: inline-block; transition: transform 150ms ease-out; }
+  #btnScheduleNow:not([aria-busy]):active span { transform: translateY(1px); transition-duration: 70ms; }
+}
 .settings #scheduleStatus { overflow-wrap: anywhere; }
 .settings #settingsDaily > fieldset > .field-note { margin-bottom: calc(14px * var(--settings-display-scale, 1)); }
 .settings .paste-btn { flex: 0 0 auto; min-height: calc(42px * var(--settings-display-scale, 1)); padding: calc(10px * var(--settings-display-scale, 1)) calc(15px * var(--settings-display-scale, 1)); border: 1px solid #e1d8e4; border-radius: calc(10px * var(--settings-display-scale, 1)); background: var(--settings-soft); color: var(--settings-accent); font-family: var(--ui); font-size: calc(12.5px * var(--settings-display-scale, 1)); font-weight: 600; cursor: pointer; }
@@ -1366,3 +1439,154 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
 .settings .worship-time .field-note { margin: calc(7px * var(--settings-display-scale, 1)) 0 calc(14px * var(--settings-display-scale, 1)); }
 
 .settings .update-tool-title { clear: both; margin: 0 0 10px; font-size: calc(15px * var(--settings-display-scale, 1)); font-weight: 600; color: var(--ink); }
+
+/* A stable reading frame for the prayer manual and daily bread. */
+.material-sheet:not(.manual-sheet) {
+  --utmost-text-size: calc(2.55cqh * var(--utmost-scale));
+}
+.material-sheet {
+  --material-accent: #87401c;
+  padding: 3cqh 2.7cqh;
+}
+.material-sheet .utmost-kicker {
+  display: flex;
+  align-items: baseline;
+  gap: .6cqh;
+  overflow-wrap: anywhere;
+  color: var(--material-accent);
+  font-size: 1.92cqh;
+}
+.material-progress {
+  flex: 0 0 6.2cqh;
+  color: #65594f;
+  text-align: right;
+  font-size: 1.72cqh;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.material-sheet .utmost-title { font-size: 3.15cqh; line-height: 1.35; text-wrap: balance; }
+.material-sheet .utmost-verse-text { font-size: 2.24cqh; text-wrap: balance; overflow-wrap: anywhere; }
+.material-reference { display: inline-block; max-width: 100%; }
+.material-sheet .utmost-verse-citation { white-space: normal; font-size: 2cqh; }
+.material-sheet .utmost-section-label { display: none; }
+.material-section {
+  margin: 1.5cqh 0 .8cqh;
+  color: var(--material-accent);
+  font-size: 2.25cqh;
+  line-height: 1.4;
+}
+.material-sheet .utmost-paragraph {
+  position: relative;
+  padding-left: 3.5cqh;
+  text-indent: 0;
+}
+.material-sheet .utmost-paragraph::before {
+  content: attr(data-number);
+  position: absolute;
+  left: 0;
+  top: .32em;
+  color: #725947;
+  font: 700 1.8cqh/1.6 var(--ui);
+  font-variant-numeric: tabular-nums;
+}
+.material-sheet .utmost-paragraph + .utmost-paragraph::before { top: calc(.32em + .52cqh); }
+
+/* Match the handbook's reading order inside the existing devotional sheet. */
+.manual-sheet {
+  --material-accent: #954709;
+  padding: 2.45cqh 2.65cqh 2.2cqh;
+}
+.manual-sheet .utmost-heading { border: 0; padding-bottom: 0; }
+.manual-sheet .utmost-title { color: #60350c; }
+.manual-sheet .utmost-verse-card {
+  display: flex;
+  align-items: stretch;
+  background: #f8eee2;
+  margin-bottom: 2cqh;
+  padding: 0;
+  border: 0;
+  border-radius: .6cqh;
+  overflow: hidden;
+}
+.manual-sheet .utmost-section-label {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin: 0;
+  padding: .45cqh .8cqh;
+  color: white;
+  background: var(--material-accent);
+  font: 700 1.88cqh/1.4 var(--ui);
+}
+.manual-sheet .utmost-verse-text { padding: .45cqh .85cqh; font-size: 1.88cqh; }
+.manual-sheet .utmost-body { font-family: 'Manual-Latin', var(--utmost-body-font); }
+.manual-sheet .scripture-reader {
+  color: #084e50;
+  font-size: 2.04cqh;
+  line-height: 1.35;
+  gap: 0;
+  margin: 0 0 .85cqh;
+  padding: 0;
+}
+.manual-sheet .scripture-reader::after { content: none; }
+.manual-sheet .reader-ordinal { padding: .2em .7em; }
+.manual-sheet .utmost-paragraph + .scripture-reader { margin-top: 1.1cqh; }
+.manual-sheet .utmost-paragraph { text-indent: 2em; padding-left: 3.2cqh; }
+.manual-sheet .utmost-paragraph::before { text-indent: 0; color: var(--material-accent); }
+.manual-sheet .utmost-paragraph.is-continuation { text-indent: 0; }
+.manual-sheet .utmost-paragraph.is-continuation::before { content: attr(data-number) "續"; font-size: 1.42cqh; }
+.manual-sheet .utmost-paragraph.manual-stanza {
+  padding-left: calc(3.2cqh + 2em);
+  text-indent: 0;
+  white-space: pre-line;
+}
+.manual-scripture {
+  font-family: 'TW-Kai', 'BiauKai', 'DFKai-SB', var(--serif);
+  font-weight: 400;
+  font-size: 2.31cqh;
+  line-height: 1.55;
+  -webkit-text-stroke: .016em;
+}
+.manual-scripture cite { font-style: normal; white-space: nowrap; }
+
+.presenting #updateBanner { display: none; }
+.short-actions, .trial-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.short-actions button, #songList button, #retrySave, .trial-controls button {
+  border: 1px solid currentColor; border-radius: 8px; background: transparent;
+  padding: 6px 9px; font: 600 12px/1.35 var(--ui); color: var(--settings-accent); cursor: pointer;
+}
+.short-actions button { flex: 1; min-height: 34px; }
+#songs > summary::after { content: '＋'; }
+#songs[open] > summary::after { content: '－'; }
+#songList > div { display: flex; align-items: center; gap: 8px; justify-content: space-between; border-bottom: 1px solid #86708333; padding-block: 6px; font-size: 13px; }
+#songList span { overflow-wrap: anywhere; }
+#songList button { flex: none; }
+#songStatus { margin-bottom: 10px; }
+#preparationTime { width: auto; margin-left: auto; font-variant-numeric: tabular-nums; }
+.trial-controls button { color: #fff; border-color: #ffffff70; white-space: nowrap; }
+.trial-controls button:disabled, .short-actions button:disabled { opacity: .55; cursor: default; }
+.trial-controls button:is(:hover, [aria-pressed=true]) { background: #f3e6cf; color: #382e26; }
+.short-actions button:hover, #songList button:hover { background: #9566981a; }
+@media (prefers-reduced-motion: no-preference) {
+  .trial-controls button, .short-actions button, #songList button { transition: transform .15s; }
+  .trial-controls button:active, .short-actions button:active { transform: scale(.97); }
+}
+@media (max-width: 660px) {
+  .trial-controls { flex-wrap: wrap; justify-content: center; gap: 2px 5px; }
+  .trial-controls button { padding: 5px; font-size: 11px; }
+}
+#songList strong { display: block; margin-top: 12px; color: var(--settings-accent); font: 600 12px/1.45 var(--ui); }
+#songList { max-height: clamp(125px, 30vh, 245px); overflow-y: auto; margin-top: 9px; padding-inline: 4px; }
+#songConfirm { background-color: var(--settings-accent); color: white; }
+#songConfirm:hover { background-color: #51374f; }
+.trial-controls button, .short-actions button { touch-action: manipulation; }
+#appUpdateProgress { font-variant-numeric: tabular-nums; }
+#appUpdateProgress::after {
+  content: ''; display: block; height: 3px; margin-top: 5px;
+  border-radius: 2px; background: var(--settings-accent);
+  transform-origin: left; transform: scaleX(var(--download, 0%));
+}
+@media (prefers-reduced-motion: no-preference) {
+  #appUpdateProgress::after { transition: transform 160ms ease-out; }
+}

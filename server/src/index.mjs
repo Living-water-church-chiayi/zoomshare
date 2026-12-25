@@ -8,6 +8,8 @@ import {
   snapshotFromMeeting
 } from './shared.mjs';
 import { loadDailyBootstrap, loadSheetBootstrap } from './google-sheets.mjs';
+import Songs from '../../src/song-history.js';
+import AssignmentShared from '../../src/assignment-shared.js';
 
 const DIAGNOSTIC_EVENT_NAMES = new Set([
   'meeting.started',
@@ -40,6 +42,14 @@ function isoDateAt(date, timeZone = 'Asia/Taipei') {
   return `${String(parts.year).padStart(4, '0')}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
 }
 
+function requestedDay(request, env) {
+  const zone = env.APP_TIME_ZONE || 'Asia/Taipei';
+  const key = request.headers.get('x-reading-date');
+  if (!key) return isoDateAt(new Date(), zone);
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(new Date());
+  return key === today || key === shiftIsoDate(today, 1) ? key : '';
+}
+
 function shiftIsoDate(dateKey, days) {
   const date = new Date(`${dateKey}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -51,11 +61,6 @@ function mondayOf(dateKey) {
   const day = date.getUTCDay() || 7;
   date.setUTCDate(date.getUTCDate() - day + 1);
   return date.toISOString().slice(0, 10);
-}
-
-function validMemberIds(value, maximum) {
-  if (!Array.isArray(value)) return [];
-  return [...new Set(value.map((item) => String(item || '').trim()).filter((item) => item && item.length <= 100))].slice(0, maximum);
 }
 
 async function sha256(value) {
@@ -286,8 +291,9 @@ export class MeetingPresence {
     for (const [date, deviceRecords] of Object.entries(history)) {
       if (date > today || !deviceRecords || typeof deviceRecords !== 'object') continue;
       for (const record of Object.values(deviceRecords)) {
-        for (const role of ['scripture', 'utmost']) {
-          for (const memberId of validMemberIds(record && record[role], role === 'scripture' ? 20 : 4)) {
+        for (const [role, slots] of Object.entries(AssignmentShared.normalizeAssignment(record))) {
+          for (const memberId of slots) {
+            if (!memberId) continue;
             const stats = ensure(memberId);
             if (!stats.lastReadDate || date > stats.lastReadDate) stats.lastReadDate = date;
             if (date === yesterday) {
@@ -312,10 +318,7 @@ export class MeetingPresence {
       weekStart,
       yesterday,
       memberStats,
-      currentAssignment: {
-        scripture: validMemberIds(current && current.scripture, 20),
-        utmost: validMemberIds(current && current.utmost, 4)
-      }
+      currentAssignment: AssignmentShared.normalizeAssignment(current)
     };
   }
 
@@ -324,11 +327,10 @@ export class MeetingPresence {
     if (!device) return json({ ok: false, error: '裝置授權無效' }, 401);
     let body;
     try { body = await request.json(); } catch { return json({ ok: false, error: '安排資料格式錯誤' }, 400); }
-    const today = isoDateAt(new Date(), this.env.APP_TIME_ZONE || 'Asia/Taipei');
-    if (String(body.date || '') !== today) return json({ ok: false, error: '只能更新目前靈修日期的閱讀安排（每日 17:30 切換至隔天）' }, 400);
+    const today = requestedDay(request, this.env);
+    if (!today || body?.date !== today) return json({ ok: false, error: '請重新確認靈修日期' }, 400);
     const history = await this.ctx.storage.get('assignmentHistory') || {};
-    const scripture = validMemberIds(body.scripture, 20);
-    const utmost = validMemberIds(body.utmost, 4);
+    const { scripture, utmost } = AssignmentShared.normalizeAssignment(body);
     if (!history[today] || typeof history[today] !== 'object') history[today] = {};
     if (scripture.length || utmost.length) {
       history[today][device.deviceId] = { scripture, utmost, updatedAt: new Date().toISOString() };
@@ -336,25 +338,48 @@ export class MeetingPresence {
     if (!Object.keys(history[today]).length) delete history[today];
     const cutoff = shiftIsoDate(today, -42);
     for (const date of Object.keys(history)) {
-      if (date < cutoff || date > today) delete history[date];
+      if (date < cutoff || date > shiftIsoDate(today, 1)) delete history[date];
     }
     await this.ctx.storage.put('assignmentHistory', history);
     return json({ ok: true, assignmentStats: await this.assignmentSummary(device.deviceId, today) });
   }
 
+  async songs(request) {
+    if (!await this.authorizedDevice(request)) return json({ ok: false, error: '裝置尚未配對' }, 401);
+    const day = requestedDay(request, this.env);
+    if (!day) return json({ ok: false, error: '請重新確認日期' }, 400);
+    let input;
+    if (request.method === 'POST') {
+      try { input = await request.json(); }
+      catch { return json({ ok: false, error: '選曲格式錯誤' }, 400); }
+    }
+    let history = await this.ctx.storage.get('weeklySongs') || {};
+    if (request.method === 'POST') {
+      try { history = Songs.select(history, day, input); }
+      catch (error) { return json({ ok: false, error: error.message }, 409); }
+      await this.ctx.storage.put('weeklySongs', history);
+    }
+    return json({ ok: true, ...Songs.summary(history, day) });
+  }
+
   async bootstrap(request) {
     if (!await this.authorized(request)) return json({ ok: false, error: '裝置尚未配對' }, 401);
     const device = await this.authorizedDevice(request);
+    const day = requestedDay(request, this.env);
+    if (!day) return json({ ok: false, error: '靈修日期已過期' }, 400);
+    const target = new Date(day + 'T00:00:00Z');
     let sheetData;
     try {
-      sheetData = await loadSheetBootstrap(this.env);
+      sheetData = await loadSheetBootstrap(this.env, target);
       await this.ctx.storage.put('bootstrapCache', sheetData);
     } catch (error) {
       const cached = await this.ctx.storage.get('bootstrapCache');
       let dailyData = error && error.dailyData;
-      if (!dailyData) dailyData = await loadDailyBootstrap(this.env).catch(() => null);
+      if (!dailyData) dailyData = await loadDailyBootstrap(this.env, target).catch(() => null);
       if (!cached && !dailyData) return json({ ok: false, error: error.message, snapshot: await this.snapshot() }, 503);
-      const baseline = cached || { roster: [], rosterErrors: [], fetchedAt: '' };
+      const baseline = { ...(cached || { roster: [], rosterErrors: [], fetchedAt: '' }) };
+      if (baseline.schedule?.date !== day) delete baseline.schedule;
+      if (baseline.utmostSharing?.date !== day) delete baseline.utmostSharing;
       sheetData = {
         ...baseline,
         ...(dailyData || {}),
@@ -370,7 +395,7 @@ export class MeetingPresence {
     return json({
       ok: true,
       ...sheetData,
-      assignmentStats: await this.assignmentSummary(device.deviceId),
+      assignmentStats: await this.assignmentSummary(device.deviceId, day),
       snapshot: await this.snapshot()
     });
   }
@@ -413,6 +438,7 @@ export class MeetingPresence {
     if (path === '/event' && request.method === 'POST') return this.mutate(request);
     if (path === '/diagnostic' && request.method === 'POST') return this.recordDiagnostic(request);
     if (path === '/diagnostics' && request.method === 'GET') return this.diagnostics();
+    if (path === '/songs' && ['GET', 'POST'].includes(request.method)) return this.songs(request);
     if (path === '/bootstrap' && request.method === 'GET') return this.bootstrap(request);
     if (path === '/assignments' && request.method === 'POST') return this.recordAssignments(request);
     if (path === '/live' && request.method === 'GET') return this.live(request);
@@ -456,6 +482,9 @@ export default {
       const headers = new Headers(request.headers);
       headers.set('x-client-ip', request.headers.get('cf-connecting-ip') || 'unknown');
       return object.fetch(new Request('https://presence.internal/pair', { method: 'POST', headers, body: request.body }));
+    }
+    if (url.pathname === '/v1/songs' && ['GET', 'POST'].includes(request.method)) {
+      return object.fetch(new Request('https://presence.internal/songs', request));
     }
     if (url.pathname === '/v1/bootstrap' && request.method === 'GET') {
       return object.fetch(new Request('https://presence.internal/bootstrap', { method: 'GET', headers: request.headers }));

@@ -1,5 +1,4 @@
 appId: com.lingxiu.cover
-productName: 靈修封面
 publish:
   provider: github
   owner: Living-water-church-chiayi
@@ -11,8 +10,7 @@ afterPack: scripts/after-pack.js
 files:
   - src/**/*
   - "!**/*.map"
-  # Keep only the three font files referenced by the renderer stylesheet.
-  - "!src/renderer/fonts/TW-Kai.ttf"
+  # Include TW-Kai for the manual's Scripture quotations.
   - "!src/renderer/fonts/SourceHanSansTC-Regular.otf"
   - "!src/renderer/fonts/SourceHanSansTC-Medium.otf"
   - "!src/renderer/fonts/SourceHanSerifTC-Regular.otf"
@@ -26,13 +24,15 @@ win:
   # Authenticode until a Windows signing certificate is configured.
   signExecutable: false
   # Keep the published filename aligned with latest.yml and safe for updater URLs.
-  artifactName: lingxiu-cover-setup-${version}.${ext}
+  artifactName: class-host-assistant-setup-${version}.${ext}
   extraResources:
     - from: resources/bin/win
       to: bin
       filter:
         - "**/*"
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   oneClick: false
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
@@ -54,7 +54,7 @@ mac:
         - universal
   category: public.app-category.productivity
   minimumSystemVersion: "12.0"
-  artifactName: Lingxiu-Cover-${version}-${arch}.${ext}   # 純 ASCII，避免 CJK 檔名上傳失敗
+  artifactName: Class-Host-Assistant-${version}-${arch}.${ext}   # 純 ASCII，避免 CJK 檔名上傳失敗
   # electron-builder re-signs these nested Mach-O helpers with the Developer
   # ID identity when CSC_LINK/CSC_KEY_PASSWORD are available.
   binaries:

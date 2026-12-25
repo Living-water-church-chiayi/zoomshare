@@ -364,6 +364,33 @@ test('summarizes shared reading history without storing participant names', asyn
   assert.doesNotMatch(JSON.stringify(values.get('assignmentHistory')), /displayName|participantName/);
 });
 
+test('saves vacant reader slots at their original positions and clears all-empty assignments', async () => {
+  const values = new Map();
+  const presence = new MeetingPresence({ storage: {
+    get: async (key) => values.get(key),
+    put: async (key, value) => values.set(key, value)
+  } }, {});
+  presence.authorizedDevice = async () => ({ deviceId: 'hostA' });
+  const date = DevotionalDate.dateKey();
+  const save = async (scripture, utmost) => {
+    const response = await presence.recordAssignments(new Request('https://example.test/assignments', {
+      method: 'POST', body: JSON.stringify({ date, scripture, utmost })
+    }));
+    assert.equal(response.status, 200);
+    return (await response.json()).assignmentStats;
+  };
+  const scripture = ['', 'reader-two', '', 'reader-four', ...Array(16).fill(''), 'reader-twenty-one'];
+  const utmost = ['', '', '', 'reader-last'];
+  const stats = await save([...scripture.slice(0, 2), 'reader-two', ...scripture.slice(3)], utmost);
+  assert.deepEqual(stats.currentAssignment, { scripture, utmost });
+  assert.deepEqual((await presence.assignmentSummary('hostA', date)).currentAssignment, { scripture, utmost });
+  assert.deepEqual(Object.keys(stats.memberStats).sort(), ['reader-four', 'reader-last', 'reader-twenty-one', 'reader-two']);
+  assert.equal(stats.memberStats['reader-two'].scriptureCount, 1);
+  const cleared = await save(['', ''], ['', '', '', '']);
+  assert.deepEqual(cleared.currentAssignment, { scripture: [], utmost: [] });
+  assert.deepEqual(values.get('assignmentHistory'), {});
+});
+
 test('merges current daily data into a stale bootstrap when the roster bridge is unauthorized', async () => {
   const valuesByType = DevotionalDate.dateParts();
   const today = DevotionalDate.dateKey();
@@ -464,4 +491,52 @@ test('pairs seven hosts with independent device tokens', async () => {
     body: JSON.stringify({ installKey: 'wrong-install-key', label: '攻擊者' })
   }));
   assert.equal(denied.status, 401);
+});
+
+test('two hosts can work on different Taipei dates without deleting tomorrow', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T02:00:00Z') });
+  const values = new Map();
+  const service = new MeetingPresence({ storage: valuesStorage(values) }, {});
+  service.authorizedDevice = async () => ({ deviceId: 'host' });
+  async function write(date, id) {
+    return service.recordAssignments(new Request('https://example.test/assignments', {
+      method: 'POST', headers: { 'x-reading-date': date }, body: JSON.stringify({ date, scripture: [id] })
+    }));
+  }
+  assert.equal((await write('2027-01-01', 'B')).status, 200);
+  assert.equal((await write('2026-12-31', 'A')).status, 200);
+  assert.equal((await write('2027-01-02', 'C')).status, 400);
+  assert.deepEqual((await service.assignmentSummary('host', '2027-01-01')).currentAssignment.scripture, ['B']);
+  assert.deepEqual((await service.assignmentSummary('host', '2026-12-31')).currentAssignment.scripture, ['A']);
+});
+
+function valuesStorage(values) {
+  return { get: async key => values.get(key), put: async (key,value) => values.set(key,value) };
+}
+
+test('shared weekly picks are authenticated, count once, reject stale edits and show the previous week', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-10T02:00:00Z') });
+  const values = new Map();
+  const service = new MeetingPresence({ storage: valuesStorage(values) }, {});
+  const env = { MEETING_PRESENCE: { getByName: () => service } };
+  const send = (day, data) => worker.fetch(new Request('https://example.test/v1/songs', {
+    method: data ? 'POST' : 'GET', headers: { 'x-reading-date': day }, body: JSON.stringify(data)
+  }), env);
+  const sunday = '2027-01-10', monday = '2027-01-11';
+  assert.equal((await send(sunday)).status, 401);
+  service.authorizedDevice = async () => ({ deviceId: 'host' });
+  const a = { week: '2027-01-04', title: '甲', id: 'aaaaaaaaaaa', revision: 0 };
+  assert.equal((await send(sunday, a)).status, 200);
+  assert.equal((await send(sunday, a)).status, 200);
+  const b = { ...a, title: '乙', id: 'bbbbbbbbbbb' };
+  assert.equal((await send(sunday, b)).status, 409);
+  assert.equal((await send(sunday, { ...b, revision: 1 })).status, 200);
+  const next = await (await send(monday)).json();
+  assert.equal(next.previous.title, '乙');
+  assert.equal(next.current, undefined);
+  assert.equal(next.top.length, 1);
+  assert.equal(next.top[0].count, 1);
+  const result = await (await send(monday, { ...b, week: monday })).json();
+  assert.equal(result.top[0].count, 2);
+  assert.equal((await send(monday, { ...b, id: 'bad', week: monday })).status, 409);
 });

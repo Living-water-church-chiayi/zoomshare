@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const { buildRosterMatcher, deriveRosterPresence, matchRosterMemberIds, readingCandidates, compareReadingPriority, defaultFullTimeMemberIds } = window.PresenceShared;
-const { scriptureSegments, utmostParagraphSegments } = window.AssignmentShared;
+const { normalizeAssignment, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments } = window.AssignmentShared;
 
 let currentState = null;
 let currentMeetingUuid = '';
@@ -10,11 +10,11 @@ let selected = { scripture: [], utmost: [] };
 let activeSlots = { scripture: 0, utmost: 0 };
 let currentScriptureSegments = [];
 let currentUtmostSegments = utmostParagraphSegments('', 4);
-let utmostBody = '';
+let materialName = '竭誠獻上';
+let materialError = '';
 let currentScriptureConfig = null;
 let assignmentsHydrated = false;
 let previousOnlineMemberIds = new Set();
-let saveTimer = null;
 let currentHostDateKey = '';
 let hostRefreshPromise = null;
 const HOST_LAYOUT_WIDTH = 460;
@@ -28,7 +28,7 @@ function updateHostDisplayScale() {
     HOST_DISPLAY_SCALE_MIN,
     Math.min(1, Math.min(viewportWidth / HOST_LAYOUT_WIDTH, viewportHeight / HOST_LAYOUT_HEIGHT))
   );
-  document.documentElement.style.setProperty('--host-display-scale', scale.toFixed(6));
+  document.documentElement.style.setProperty('--host-display-scale', (scale * Number($('hostSize')?.value || 1)).toFixed(6));
   return scale;
 }
 
@@ -59,6 +59,7 @@ function taipeiDateKey(now = new Date()) {
 }
 
 function resetDailyAssignments() {
+  clearEdits();
   selected = { scripture: [], utmost: [] };
   activeSlots = { scripture: 0, utmost: 0 };
   assignmentsHydrated = false;
@@ -68,9 +69,9 @@ function resetDailyAssignments() {
 function ensureCurrentHostDate() {
   const today = taipeiDateKey();
   if (currentHostDateKey && currentHostDateKey !== today) {
-    clearTimeout(saveTimer);
     resetDailyAssignments();
-    utmostBody = '';
+    currentUtmostSegments = utmostParagraphSegments('');
+    materialError = '';
   }
   currentHostDateKey = today;
   return today;
@@ -180,17 +181,34 @@ function renderWorshipCountdown(state) {
   setHidden(panel, !state || !state.active);
   if (!state || !state.active) return;
   panel.dataset.tone = state.tone;
-  const seconds = state.remainingSeconds;
+  const seconds = state.marker ? state.markerSeconds : state.remainingSeconds;
   $('hostWorshipRemaining').textContent = seconds === null ? '準備中' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  if (state.marker) {
+    $('hostWorshipLabel').textContent = state.marker === 'in' ? '起點預覽 IN' : '終點預覽 OUT';
+    $('hostWorshipHint').textContent = '已暫停，播放時從起點開始';
+    return;
+  }
+  if (state.trial) {
+    $('hostWorshipLabel').textContent = state.trial === 'in' ? '試聽開頭' : '試聽結尾';
+    $('hostWorshipHint').textContent = '結束後自動暫停';
+    return;
+  }
   $('hostWorshipLabel').textContent = state.paused && seconds !== null ? '敬拜倒數・已暫停' : '敬拜倒數';
   $('hostWorshipHint').textContent = state.preview ? '範圍外預覽・至設定出點' : '至設定出點';
 }
 
-function normalizeSelections() {
+function updateAssignmentSegments(scriptureSource) {
+  currentScriptureSegments = scriptureSegments(scriptureSource, window.BIBLE);
+  if (!currentScriptureSegments.length) {
+    const slotCount = Math.max(1, normalizeAssignment(selected).scripture.length);
+    currentScriptureSegments = Array.from({ length: slotCount }, () => ({ label: '今日經文範圍待確認', count: 0, active: true }));
+  }
   selected.scripture = currentScriptureSegments.map((_segment, index) => String(selected.scripture[index] || ''));
   selected.utmost = currentUtmostSegments.map((_segment, index) => String(selected.utmost[index] || ''));
   if (activeSlots.scripture >= selected.scripture.length) activeSlots.scripture = 0;
-  if (activeSlots.utmost >= selected.utmost.length) activeSlots.utmost = 0;
+  if (activeSlots.utmost >= selected.utmost.length ||
+      (materialName === '竭誠獻上' && currentUtmostSegments[0]?.active &&
+       !currentUtmostSegments[activeSlots.utmost]?.active)) activeSlots.utmost = 0;
 }
 
 function hydrateAssignments(state) {
@@ -227,6 +245,8 @@ function renderAssignmentCards(kind, segments, derived) {
   const values = selected[kind];
   segments.forEach((segment, index) => {
     const memberId = String(values[index] || '');
+    // Keep a saved name accessible for clearing if the article has changed.
+    if (kind === 'utmost' && materialName === '竭誠獻上' && segments[0]?.active && !segment.active && !memberId) return;
     const member = memberId ? derived.membersById.get(memberId) : null;
     const online = member && derived.onlineMembers.some((item) => String(item.memberId) === memberId);
     const card = document.createElement('article');
@@ -235,19 +255,75 @@ function renderAssignmentCards(kind, segments, derived) {
     card.dataset.index = String(index);
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
+    card.setAttribute('aria-pressed', String(activeSlots[kind] === index));
+    card.addEventListener('keydown', event => {
+      if (event.target !== card || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      card.click();
+      container.children[index]?.focus({ preventScroll: true });
+    });
     if (activeSlots[kind] === index) card.classList.add('active');
-    if (member && !online) card.classList.add('offline');
+    if (member && !online) {
+      card.classList.add('offline');
+      const replacement = eligibleCandidates(kind, derived)
+        .filter(item => !selected[kind].includes(String(item.memberId)) && !assignmentStats(String(item.memberId)).readYesterday)
+        .sort((a,b) => compareReadingPriority(a,b,assignmentStats))[0];
+      if (replacement && segment.active !== false) {
+        const replace = document.createElement('button');
+        replace.type = 'button';
+        replace.className = 'replace-reader';
+        replace.textContent = '改由 ' + replacement.name + ' 讀';
+        replace.onclick = event => {
+          event.stopPropagation();
+          activeSlots[kind] = index;
+          $(kind + 'Search').value = '';
+          renderEligibleList(kind, derived);
+          const target = [...$(kind + 'EligibleList').children].find(el => el.dataset.memberId === String(replacement.memberId));
+          target?.click();
+        };
+        card.append(replace);
+      }
+    }
     if (segment.active === false) card.classList.add('reserve');
 
     const range = document.createElement('span');
-    range.textContent = segment.label;
+    if (segment.readerLabel) {
+      const badge = document.createElement('span');
+      badge.className = 'reader-ordinal';
+      badge.textContent = segment.readerLabel.split('・')[0];
+      const scope = document.createElement('span');
+      scope.className = 'reader-scope';
+      for (const part of ('・' + segment.label).split(/(?=至)/)) {
+        const phrase = document.createElement('span');
+        phrase.textContent = part;
+        scope.appendChild(phrase);
+      }
+      range.append(badge, scope);
+    } else range.textContent = segment.label;
     const name = document.createElement('strong');
     name.textContent = member ? member.name : '尚未選人';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
     else if (member) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
     else details.textContent = index === activeSlots[kind] ? '已選取・請直接點下方人名' : '點一下選擇這個分段';
-    card.append(range, name, details);
+    card.append(range, name);
+    if (segment.readerLabel) {
+      const amount = document.createElement('span');
+      amount.className = 'assignment-amount';
+      amount.textContent = `${segment.characters} 字`;
+      name.appendChild(amount);
+      const opening = document.createElement('div');
+      opening.className = 'assignment-opening';
+      opening.textContent = segment.opening;
+      card.appendChild(opening);
+      if (segment.ending) {
+        const ending = document.createElement('div');
+        ending.className = 'assignment-opening assignment-ending';
+        ending.textContent = '讀到「' + segment.ending + '」';
+        card.appendChild(ending);
+      }
+    }
+    card.appendChild(details);
 
     if (member) {
       const clear = document.createElement('button');
@@ -268,12 +344,13 @@ function renderEligibleList(kind, derived) {
   container.replaceChildren();
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
-  target.textContent = `現在安排：${segment.label}`;
-  const candidates = eligibleCandidates(kind, derived);
+  target.textContent = `現在安排：${segment.readerLabel || segment.label}`;
+  const query = $(kind + 'Search').value.trim().toLocaleLowerCase();
+  const candidates = eligibleCandidates(kind, derived).filter(member => member.name.toLocaleLowerCase().includes(query));
   if (!candidates.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = currentState.snapshot.status === 'active' ? '目前沒有可安排的人在線' : '等待 Zoom 會議開始';
+    empty.textContent = query ? '找不到相符的同工' : currentState.snapshot.status === 'active' ? '目前沒有可安排的人在線' : '等待 Zoom 會議開始';
     container.appendChild(empty);
     return;
   }
@@ -332,7 +409,7 @@ function renderAllOnline(derived) {
       const matchedMembers = matchedMemberIds.map((memberId) => derived.membersById.get(memberId)).filter(Boolean);
       const roles = [];
       if (matchedMembers.some((member) => member.canReadScripture)) roles.push('讀經文');
-      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀竭誠獻上');
+      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀' + materialName);
       const memberNames = matchedMembers.map((member) => member.name).join('、');
       details.textContent = `${memberNames || '服務名單成員'}${roles.length ? `・${roles.join('、')}` : ''}`;
     } else details.textContent = '未列入服務名單';
@@ -368,7 +445,7 @@ function renderRoster(roster) {
     identity.append(name, aliases);
     const roles = [];
     if (member.canReadScripture) roles.push('經文');
-    if (member.canReadUtmost) roles.push('竭誠獻上');
+    if (member.canReadUtmost) roles.push(materialName);
     const status = document.createElement('span');
     status.textContent = member.enabled ? (roles.join('、') || '未設定服事') : '未啟用';
     row.append(identity, status);
@@ -379,7 +456,7 @@ function renderRoster(roster) {
 function selectedOnlineDepartures(derived) {
   const onlineIds = new Set(derived.onlineMembers.map((member) => String(member.memberId)));
   const departed = [];
-  for (const [kind, label] of [['scripture', '經文'], ['utmost', '竭誠獻上']]) {
+  for (const [kind, label] of [['scripture', '經文'], ['utmost', materialName]]) {
     for (const memberId of new Set(selected[kind].filter(Boolean))) {
       if (!previousOnlineMemberIds.has(memberId) || onlineIds.has(memberId)) continue;
       const member = derived.membersById.get(memberId);
@@ -406,23 +483,19 @@ function renderState(state) {
     resetDailyAssignments();
   }
   currentMeetingUuid = snapshot.status === 'active' ? snapshot.meetingUuid : '';
-  if (snapshot.status === 'active') hydrateAssignments(state);
+  if (snapshot.status === 'active' || state.stale) hydrateAssignments(state);
 
   const today = taipeiDateKey();
-  const scriptureSource = state.schedule && state.schedule.date === today && state.schedule.found
-    ? state.schedule
-    : (currentScriptureConfig && (!currentScriptureConfig.scheduleEnabled || currentScriptureConfig.date === today)
-      ? currentScriptureConfig : null);
-  currentScriptureSegments = scriptureSegments(scriptureSource, window.BIBLE);
-  if (!currentScriptureSegments.length) currentScriptureSegments = [{ label: '今日經文範圍待確認', count: 0, active: true }];
-  currentUtmostSegments = utmostParagraphSegments(utmostBody, 4);
-  normalizeSelections();
+  const scriptureSource = currentScriptureConfig && (!currentScriptureConfig.scheduleEnabled || currentScriptureConfig.date === today)
+    ? currentScriptureConfig
+    : (state.schedule?.date === today && state.schedule.found ? state.schedule : null);
+  updateAssignmentSegments(scriptureSource);
 
   const roster = hostRoster(state);
-  const removedExcluded = pruneExcludedSelections();
+  const removedExcluded = snapshot.status === 'active' && !projection?.rest && pruneExcludedSelections();
   const derived = deriveRosterPresence(snapshot, roster);
   const departed = selectedOnlineDepartures(derived);
-  showNotice(departed.length ? `${departed.join('、')} 已離線，安排仍保留。` : friendlySyncError(state.error));
+  showNotice(state.assignmentError || materialError || (departed.length ? `${departed.join('、')} 已離線，安排仍保留。` : friendlySyncError(state.error)));
 
   const presentation = connectionPresentation(state.connection);
   $('connectionBadge').textContent = presentation.text;
@@ -436,8 +509,10 @@ function renderState(state) {
   $('allOnlineCount').textContent = String(derived.participants.length);
   const reference = scriptureReference(scriptureSource);
   $('scriptureRangeSummary').textContent = `${reference ? `${reference}・` : ''}${scriptureSegmentSummary(currentScriptureSegments)}`;
-  const paragraphCount = currentUtmostSegments.reduce((sum, item) => sum + Number(item.count || 0), 0);
-  $('utmostParagraphSummary').textContent = paragraphCount ? `共 ${paragraphCount} 段・最多 4 人` : '保留 4 個名額';
+  const paragraphCount = Math.max(0, ...currentUtmostSegments.map(item => item.endParagraph));
+  const readers = currentUtmostSegments.filter(item => item.active).length;
+  const allocation = materialName === '竭誠獻上' ? `${readers} 人朗讀` : '最多 4 人';
+  $('utmostParagraphSummary').textContent = paragraphCount ? `共 ${paragraphCount} 段・${allocation}` : '保留 4 個名額';
 
   renderTodaySharing(state);
   renderAssignmentCards('scripture', currentScriptureSegments, derived);
@@ -446,9 +521,10 @@ function renderState(state) {
   renderEligibleList('utmost', derived);
   renderAllOnline(derived);
   renderRoster(roster);
+  renderConsole(derived);
   if (removedExcluded) {
-    showNotice('今日竭誠分享者已從閱讀安排移除。');
-    queueSaveAssignments();
+    showNotice('今日分享者已從閱讀安排移除。');
+    saveAssignments();
   }
 
   const acceptedSharedDuplicateMessages = derived.acceptedSharedDuplicateMessages || new Set();
@@ -460,25 +536,13 @@ function renderState(state) {
 }
 
 function assignmentPayload() {
-  return {
-    date: taipeiDateKey(),
-    scripture: selected.scripture.filter(Boolean),
-    utmost: selected.utmost.filter(Boolean)
-  };
+  return { date: taipeiDateKey(), ...normalizeAssignment(selected) };
 }
 
-function queueSaveAssignments() {
-  clearTimeout(saveTimer);
-  const payload = assignmentPayload();
-  saveTimer = setTimeout(async () => {
-    if (payload.date !== taipeiDateKey()) return;
-    try {
-      const state = await window.hostApi.saveAssignments(payload);
-      renderState(state);
-    } catch (error) {
-      showNotice(error.message || '無法記錄閱讀安排');
-    }
-  }, 250);
+function saveAssignments() {
+  window.hostApi.saveAssignments(assignmentPayload()).catch((error) => {
+    if (!currentState?.assignmentError) showNotice(error.message || '無法記錄閱讀安排');
+  });
 }
 
 async function submitPair(event) {
@@ -510,11 +574,11 @@ function chooseCandidate(event) {
   const index = activeSlots[kind];
   const memberId = button.dataset.memberId;
   if (todaySharerMemberIds().has(memberId)) {
-    showNotice('今日竭誠分享者與主持人不列入閱讀安排。');
+    showNotice('今日分享者與主持人不列入閱讀安排。');
     return;
   }
   if (kind === 'utmost' && selected.scripture.includes(memberId)) {
-    showNotice('今天讀經文或負責竭誠獻上分享的人，不能再安排朗讀竭誠獻上。');
+    showNotice('今天讀經文或負責分享的人，不能再安排朗讀教材。');
     return;
   }
   const existingIndex = values.indexOf(memberId);
@@ -524,6 +588,7 @@ function chooseCandidate(event) {
     renderState(currentState);
     return;
   }
+  rememberPick();
   let removedFromUtmost = false;
   if (kind === 'scripture') {
     selected.utmost = selected.utmost.map((value) => {
@@ -533,9 +598,14 @@ function chooseCandidate(event) {
     });
   }
   values[index] = memberId;
+  const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
+  const next = values.findIndex((value, i) => !value && i > index && segments[i]?.active !== false);
+  const first = values.findIndex((value, i) => !value && segments[i]?.active !== false);
+  activeSlots[kind] = next >= 0 ? next : first >= 0 ? first : index;
+  $(kind + 'Search').value = '';
   renderState(currentState);
-  if (removedFromUtmost) showNotice('此人已改為讀經文，因此已從竭誠獻上朗讀安排移除。');
-  queueSaveAssignments();
+  if (removedFromUtmost) showNotice('此人已改為讀經文，因此已從教材朗讀安排移除。');
+  saveAssignments();
 }
 
 function activateAssignment(event) {
@@ -544,29 +614,38 @@ function activateAssignment(event) {
     event.stopPropagation();
     const kind = clear.dataset.clearKind;
     const index = Number(clear.dataset.clearIndex);
+    rememberPick();
     selected[kind][index] = '';
     activeSlots[kind] = index;
     renderState(currentState);
-    queueSaveAssignments();
+    saveAssignments();
     return;
   }
   const card = event.target.closest('.assignment-card');
   if (!card) return;
+  if (swapCard(card)) return;
   activeSlots[card.dataset.kind] = Number(card.dataset.index);
   renderState(currentState);
 }
 
+function applyMaterial(result) {
+  if (result?.dateKey && result.dateKey !== taipeiDateKey()) return;
+  ensureCurrentHostDate();
+  materialName = result?.label || '竭誠獻上';
+  const body = result?.ok ? String(result.body || '') : '';
+  currentUtmostSegments = result?.entries?.[0]?.id ? manualParagraphSegments(body)
+    : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
+  $('utmostServiceTitle').textContent = result?.entries?.[0]?.id
+    ? (materialName === '自訂教材' ? '自訂教材・' : '嚴肅會・') + result.title : materialName;
+  $('todaySharingTitle').textContent = '今日' + (materialName === '嚴肅會禱告手冊' ? '嚴肅會' : materialName) + '分享';
+  materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';
+  if (currentState) renderState(currentState);
+}
+
 async function loadUtmostParagraphs() {
   const dateKey = taipeiDateKey();
-  try {
-    const result = await window.hostApi.utmostToday();
-    if (dateKey !== taipeiDateKey()) return;
-    if (result && result.ok) utmostBody = String(result.body || '');
-    else utmostBody = '';
-  } catch {
-    utmostBody = '';
-  }
-  if (currentState) renderState(currentState);
+  const result = await window.hostApi.utmostToday().catch(error => ({ ok: false, error: error.message }));
+  if (dateKey === taipeiDateKey()) applyMaterial(result);
 }
 
 async function refreshHostDailyData() {
@@ -604,6 +683,7 @@ function handleHostReadingKeydown(event) {
 }
 
 async function init() {
+  setupConsole();
   document.body.classList.add(window.hostApi.platform === 'darwin' ? 'plat-mac' : 'plat-win');
   updateHostDisplayScale();
   updateHostClock();
@@ -633,10 +713,13 @@ async function init() {
     if (!window.confirm('解除後需要安裝金鑰才能重新配對。確定要解除嗎？')) return;
     renderState(await window.hostApi.unpair());
   });
+  window.hostApi.onDevotional?.(applyMaterial);
   window.hostApi.onState(renderState);
   window.hostApi.onWorshipPlayback(renderWorshipCountdown);
   window.hostApi.worshipPlayback().then(renderWorshipCountdown).catch(() => {});
   window.hostApi.onScriptureCurrent((scripture) => {
+    if (scripture?.preparationTime) DevotionalDate.configure(scripture.preparationTime);
+    if (currentHostDateKey && currentHostDateKey !== taipeiDateKey()) refreshHostDailyData().catch(() => {});
     currentScriptureConfig = validScriptureConfig(scripture);
     if (currentState) renderState(currentState);
   });
@@ -644,6 +727,7 @@ async function init() {
     window.hostApi.getState(),
     window.hostApi.scriptureCurrent()
   ]);
+  if (scripture?.preparationTime) DevotionalDate.configure(scripture.preparationTime);
   currentScriptureConfig = validScriptureConfig(scripture);
   renderState(state);
   loadUtmostParagraphs();

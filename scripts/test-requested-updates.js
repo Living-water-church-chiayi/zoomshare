@@ -120,6 +120,10 @@ test('keeps draggable markers ordered, within the original duration, and represe
   assert.equal(moveMarker(config, 600, 'in', -40).worshipStartSeconds, 0);
   assert.equal(moveMarker({worshipEndSeconds:null}, 6.04, 'in', 6).worshipStartSeconds, 5);
   assert.equal(moveMarker(config, Number.NaN, 'out', 100), null);
+  const lastSecond = { worshipStartSeconds: 2, worshipEndSeconds: 12 };
+  assert.deepEqual(moveMarker(lastSecond, 12.75, 'in', 4), { worshipStartSeconds: 4, worshipEndSeconds: 12 });
+  assert.deepEqual(moveMarker(lastSecond, 12.75, 'out', 12), lastSecond);
+  assert.equal(moveMarker(lastSecond, 12.04, 'out', 12.04).worshipEndSeconds, null);
 });
 
 test('excludes both the host and sharer in both reading pools, preserving online matching', () => {

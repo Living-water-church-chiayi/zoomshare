@@ -191,6 +191,7 @@ function extractConst(source, name) {
 
 function rendererHarnessSource() {
   const functionNames = [
+    'appDateParts',
     'systemDateChinese',
     'updateFlowDisplayScale',
     'nextPaint',
@@ -198,6 +199,7 @@ function rendererHarnessSource() {
     'createScripturePageElement',
     'splitUtmostVerseCitation',
     'createUtmostPage',
+    'buildMaterialPages',
     'createUtmostPageElement',
     'renderFlowPageContent',
     'flowContentOverflows',
@@ -306,9 +308,24 @@ function rendererHarnessSource() {
         await nextPaint();
         return { overflow: flowContentOverflows() };
       },
+      async paginateMaterial(data, preview = 0) {
+        prepare('utmost');
+        await Promise.all(['TW-Kai', 'Manual-Latin', 'SHSans-Bold', 'SHSans-Heavy'].map(
+          font => document.fonts.load('16px "' + font + '"', '經文A')));
+        await document.fonts.ready;
+        const pages = buildMaterialPages(data);
+        const results = pages.map(page => {
+          renderFlowPageContent(page);
+          return { overflow: flowContentOverflows(), text: Array.from(document.querySelectorAll('.utmost-paragraph'), el => el.textContent).join(''),
+            numbers: page.numbers, section: page.section, verse: page.verse.text,
+            readers: Array.from(document.querySelectorAll('.manual-sheet .scripture-reader'), el => el.textContent) };
+        });
+        renderFlowPageContent(pages[preview]);
+        return results;
+      },
       async renderUtmost(data) {
         prepare('utmost');
-        const page = createUtmostPage(data);
+        const [page] = buildMaterialPages({ ...data, ok: true });
         flowPages = [page];
         flowPageScales = [1];
         flowPageIndex = 0;
@@ -1020,6 +1037,70 @@ async function run() {
         screenWidth: viewport.width,
         screenHeight: viewport.height
       });
+      const entry = {
+        id: '下冊第1天', title: '在主面前安靜等候', verse: '詩篇 46:10',
+        sections: [{ name: '正文', text: '一起安靜，回想今天所讀的經文。'.repeat(120) + '\n\n第二段\n\n第三段\n\n第四段',
+          scripture: [[[0, 700]], [], [], []] }]
+      };
+      const data = { label: '嚴肅會禱告手冊', entries: [entry, { ...entry, id: '下冊第2天' }] };
+      const pages = await window.webContents.executeJavaScript(
+        'window.__readingLayoutHarness.paginateMaterial(' + JSON.stringify(data) + ')', true);
+      assert.ok(pages.length > 6 && !pages.some(page => page.overflow), '手冊應分頁且不超出投影範圍');
+      assert.equal(pages.map(page => page.text).join(''), entry.sections.map(s => s.text).join('').replace(/\n/g, '').repeat(2));
+      assert.deepEqual([...new Set(pages.flatMap(page => page.numbers))], [1,2,3,4,5,6,7,8]);
+      assert.equal(pages[0].readers[0], '第 1 位・第 1 段');
+      assert.equal(pages[1].readers[0], '第 1 位・第 1 段（續）');
+      assert.deepEqual(pages.flatMap(page => page.readers).filter(label => !label.includes('續')),
+        require('../src/assignment-shared').manualParagraphSegments(
+          data.entries.map(e => e.sections[0].text).join('\n\n')
+        ).map(segment => segment.readerLabel));
+      const shortEntry = { ...entry, sections: [{ name: '正文', text: '前文引述經文。\n\n第一行\n第二行\n第三行', scripture: [[[2,6]], []] }] };
+      const shortPages = await window.webContents.executeJavaScript(
+        'window.__readingLayoutHarness.paginateMaterial(' + JSON.stringify({ entries: [shortEntry] }) + ')', true);
+      assert.deepEqual(shortPages.map(page => page.verse), [entry.verse]);
+      assert.deepEqual(shortPages[0].numbers, [1,2]);
+      assert.deepEqual(shortPages[0].readers, ['第 1 位・第 1 段', '第 2 位・第 2 段']);
+      assert.deepEqual(pages.filter(page => page.verse).map(page => page.verse), [entry.verse, entry.verse]);
+      const detail = await window.webContents.executeJavaScript(`(() => {
+        const text = getComputedStyle(document.querySelector('.manual-sheet .utmost-paragraph'));
+        const quote = document.querySelector('.manual-scripture');
+        const reference = document.querySelector('.manual-sheet').cloneNode(true);
+        reference.className = 'utmost-sheet';
+        document.getElementById('flowContent').appendChild(reference);
+        const standard = getComputedStyle(reference.querySelector('.utmost-paragraph'));
+        const sameBody = text.fontFamily.endsWith(standard.fontFamily) && text.fontSize === standard.fontSize &&
+          text.fontWeight === standard.fontWeight && text.lineHeight === standard.lineHeight;
+        reference.remove();
+        return [document.querySelectorAll('.material-section').length, quote.textContent,
+          getComputedStyle(quote).fontFamily.includes('TW-Kai'), parseFloat(text.textIndent) / parseFloat(text.fontSize),
+          document.querySelector('.manual-stanza').innerText, sameBody, text.fontFamily.includes('Manual-Latin')];
+      })()`);
+      assert.deepEqual(detail, [0,'引述經文',true,2,'第一行\n第二行\n第三行',true,true]);
+      passed++;
+      const longFirst = '這一段從這裡開始。'.repeat(15) + '下一位從這一句開始。'.repeat(13);
+      const shortLast = '收尾的一句話。';
+      const splitReading = await window.webContents.executeJavaScript(`(async () => {
+        const fit = await window.__readingLayoutHarness.renderUtmost(${JSON.stringify({
+          date: '12月25日', title: '分段朗讀', verse: '今日經文', body: longFirst + '\n\n' + shortLast
+        })});
+        const stop = document.querySelector('.utmost-stop');
+        const badges = Array.from(document.querySelectorAll('.utmost-heading .reader-ordinal'));
+        return { fit, count: document.querySelectorAll('.utmost-stop').length,
+          badges: badges.map(el => el.textContent),
+          visible: badges.every(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+            el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1),
+          labelCount: document.querySelectorAll('.utmost-body .scripture-reader').length,
+          inline: getComputedStyle(stop).display, next: stop.nextSibling.textContent,
+          paragraphs: Array.from(document.querySelectorAll('.utmost-paragraph'), el => el.textContent) };
+      })()`);
+      assert.equal(splitReading.count, 1);
+      assert.deepEqual(splitReading.badges, ['第 1 位', '第 2 位']);
+      assert.ok(splitReading.visible);
+      assert.equal(splitReading.labelCount, 0);
+      assert.equal(splitReading.inline, 'inline');
+      assert.equal(splitReading.next, '下一位從這一句開始。'.repeat(13));
+      assert.deepEqual(splitReading.paragraphs, [longFirst, shortLast]);
+      assert.equal(splitReading.fit.overflow, false);
       const fixtures = [
         {
           kind: 'scripture',

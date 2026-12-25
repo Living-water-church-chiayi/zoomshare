@@ -2,8 +2,6 @@ name: Build Windows installer
 
 on:
   workflow_dispatch: {}
-  release:
-    types: [published]
 
 permissions:
   contents: write
@@ -40,15 +38,14 @@ jobs:
           fi
 
           expected_assets=(
-            "lingxiu-cover-setup-$version.exe"
-            "lingxiu-cover-setup-$version.exe.blockmap"
+            "class-host-assistant-setup-$version.exe"
+            "class-host-assistant-setup-$version.exe.blockmap"
             "latest.yml"
           )
 
           if ! remote_assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null)"; then
-            echo "No existing $tag release; electron-builder will create it."
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "Create the release draft first." >&2
+            exit 1
           fi
 
           found=0
@@ -85,4 +82,11 @@ jobs:
 
       - name: Build and publish Windows installer
         if: steps.preflight.outputs.should_build == 'true'
-        run: npx electron-builder --win --publish always
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./package.json').version")"
+          test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
+          npx electron-builder --win --publish never
+          node scripts/test-packaged-smoke.js dist/win-unpacked/*.exe
+          gh release upload "$tag" dist/*.exe dist/*.exe.blockmap dist/latest.yml

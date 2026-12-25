@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
-  <title>早靈修投影</title>
+  <title>投影主畫面｜靈修班主持助手</title>
   <link rel="stylesheet" href="style.css" />
   <script src="../window-title.js" defer></script>
 </head>
@@ -67,9 +67,9 @@
 
     <div id="worshipLayer" class="worship-layer hidden">
       <video id="worshipVideo" class="worship-video" playsinline></video>
-      <div id="worshipLoading" class="worship-loading hidden">敬拜影片載入中...</div>
+      <div id="worshipLoading" class="worship-loading hidden" role="status">敬拜影片載入中…</div>
       <div id="worshipBackHotzone" class="worship-back-hotzone"></div>
-      <button id="wBackTop" class="worship-back" title="返回封面">‹</button>
+      <button id="wBackTop" class="worship-back" aria-label="返回封面" title="返回封面">‹</button>
       <div id="worshipHotzone" class="worship-hotzone"></div>
       <div id="worshipControls" class="worship-controls">
         <div class="worship-timeline">
@@ -77,8 +77,8 @@
           <div id="wTimelineTrack" class="worship-timeline-track">
             <div id="wRangeSelection" class="worship-range-selection"></div>
             <input id="wSeek" class="wseek" type="range" min="0" max="1000" value="0" step="1" aria-label="完整影片播放位置" />
-            <button id="wMarkIn" class="worship-marker marker-in" type="button" role="slider" aria-label="敬拜播放起點" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="拖曳起點，或按 I 設定"><span>I</span></button>
-            <button id="wMarkOut" class="worship-marker marker-out" type="button" role="slider" aria-label="敬拜播放終點" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="拖曳終點，或按 O 設定"><span>O</span></button>
+            <button id="wMarkIn" class="worship-marker marker-in" type="button" role="slider" aria-label="敬拜播放起點 IN" aria-keyshortcuts="I" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="拖曳起點，或按 I 設定"><span>IN</span></button>
+            <button id="wMarkOut" class="worship-marker marker-out" type="button" role="slider" aria-label="敬拜播放終點 OUT" aria-keyshortcuts="O" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="拖曳終點，或按 O 設定"><span>OUT</span></button>
           </div>
         </div>
         <button id="wPlay" class="wbtn worship-play-btn" title="播放" aria-label="播放">
@@ -93,7 +93,7 @@
           </svg>
         </button>
         <div class="worship-clock"><span id="wCur" class="wtime">0:00</span><span class="worship-time-divider">/</span><span id="wDur" class="wtime">0:00</span></div>
-        <span class="worship-preview-hint" id="wPreviewHint"></span>
+        <div class="trial-controls"><button id="wTryIn" type="button" aria-label="試聽開頭 5 秒">試聽 IN</button><button id="wTryOut" type="button" aria-label="試聽結尾 10 秒">試聽 OUT</button><span class="worship-preview-hint" id="wPreviewHint" role="status"></span></div>
         <button id="wReturn" class="wbtn worship-next-btn" title="前往經文">
           <span>前往今日經文</span>
         </button>
@@ -116,17 +116,17 @@
     </button>
     <button id="btnBack" title="返回封面" class="hidden">返回</button>
     <span class="tb-sep"></span>
-    <button id="btnMin" title="最小化">−</button>
-    <button id="btnClose" title="關閉" class="btn-close">×</button>
+    <button id="btnMin" title="最小化" aria-label="最小化">−</button>
+    <button id="btnClose" title="關閉" aria-label="關閉視窗" class="btn-close">×</button>
   </div>
 
   <audio id="bgAudio" loop></audio>
 
   <div id="settingsBackdrop" class="settings-backdrop hidden"></div>
 
-  <div id="settingsPanel" class="settings hidden" role="dialog" aria-labelledby="settingsTitle">
+  <div id="settingsPanel" class="settings hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="settings-head">
-      <div><h2 id="settingsTitle">設定</h2><p>變更會自動儲存</p></div>
+      <div><h2 id="settingsTitle">設定</h2><p id="settingsSaveHint" role="status">變更會自動儲存</p><button id="retrySave" type="button" hidden>重試儲存</button></div>
       <button id="btnCloseSettings" class="close" aria-label="關閉設定">×</button>
     </div>
     <div class="settings-tabs" role="tablist" aria-label="設定分類">
@@ -149,6 +149,15 @@
           <label class="worship-song-label">敬拜歌名 <span class="optional-label">自動辨識，可修改</span>
             <input type="text" id="inWorshipTitle" maxlength="128" placeholder="留空會自動辨識歌曲名稱" />
           </label>
+          <details class="settings-disclosure" id="songs">
+            <summary>本週敬拜與常用歌曲</summary>
+            <div class="settings-disclosure-body">
+              <div class="field-note" id="songScope"></div>
+              <p class="field-note" id="songStatus" role="status"></p>
+              <div class="short-actions"><button type="button" id="songConfirm" disabled>選為本週敬拜</button><button type="button" id="songRefresh">重新整理</button></div>
+              <div id="songList"></div>
+            </div>
+          </details>
           <p class="settings-group-label">播放範圍</p>
           <div class="worship-range-row">
             <div class="worship-time" role="group" aria-labelledby="worshipStartLabel">
@@ -168,6 +177,7 @@
               <p id="worshipEndHint" class="field-note">留空播到結尾</p>
             </div>
           </div>
+          <div class="short-actions"><button id="tryIn" type="button">試聽開頭 5 秒</button><button id="tryOut" type="button">試聽結尾 10 秒</button></div>
           <details id="worshipAdvanced" class="settings-disclosure">
             <summary><span>聲音淡入淡出</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
@@ -196,13 +206,18 @@
 
       <section id="settingsDaily" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabDaily" tabindex="0" hidden>
         <fieldset>
-          <legend>每日經文</legend>
+          <legend>每日經文與教材</legend>
           <input type="hidden" id="inScheduleUrl" />
           <label class="inline"><input type="checkbox" id="scheduleEnabled" /> 自動更新靈修進度</label>
-          <p class="field-note">每日 17:30 預備隔天內容。</p>
-          <button id="btnScheduleNow" class="full-btn secondary-btn">立即更新今日進度</button>
+          <p class="field-note">依台北時間切換，敬拜和閱讀中會等回到封面再換日。</p>
+          <label class="inline">隔天預備時間 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
+          <p class="field-note" id="preparationDate" role="status"></p>
+          <button id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
           <p id="scheduleStatus" class="hint" role="status"></p>
-          <div class="settings-reading-preview">今日範圍<strong id="refPreview"></strong></div>
+          <div class="settings-reading-preview">
+            經文範圍<strong id="refPreview"></strong>
+            靈修教材<strong id="materialPreview" role="status" aria-live="polite">正在確認教材…</strong>
+          </div>
           <details class="settings-disclosure" id="manualScriptureSettings">
             <summary><span>手動調整經文</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
@@ -218,9 +233,10 @@
               </div>
             </div>
           </details>
-          <label class="settings-spaced-label">其他閱讀
-            <textarea id="inReading" rows="2" placeholder="竭誠獻上"></textarea>
+          <label class="settings-spaced-label">封面閱讀文字
+            <textarea id="inReading" rows="2" placeholder="例如，竭誠獻上…"></textarea>
           </label>
+          <p class="field-note">單獨一行的「竭誠獻上」會自動顯示今日教材名稱。其他文字照常顯示。</p>
         </fieldset>
         <fieldset>
           <legend>封面日期</legend>
@@ -240,6 +256,8 @@
         </fieldset>
         <fieldset>
           <legend>閱讀操作</legend>
+          <label class="inline"><input type="checkbox" id="pinToolbar" name="pinToolbar" /> 固定顯示封面工具列</label>
+          <p class="field-note">方向鍵 ← → 翻頁，Esc 回封面。拖曳 IN 或 OUT 時按 Esc 取消調整。試聽後按播放鍵會從 IN 開始。</p>
           <label class="inline"><input type="checkbox" id="preventLeftArrowWorship" /> 經文第一頁停用左方向鍵返回敬拜</label>
           <p class="field-note">仍可點選「上一頁」返回，避免鍵盤誤觸。</p>
         </fieldset>
@@ -253,10 +271,11 @@
                 <option value="14">14 天</option>
                 <option value="30">30 天</option>
                 <option value="90">90 天</option>
-                <option value="0">全部清除</option>
+                <option value="0">不自動清理</option>
               </select>
             </label>
-            <button id="btnCleanCache" class="full-btn secondary-btn">清理快取</button>
+            <button id="btnCleanCache" class="full-btn secondary-btn">清除未使用的快取</button>
+            <p class="field-note">啟動時會清理超過保留天數的檔案。目前設定的影片和音樂會保留，選曲紀錄不受影響。</p>
             <p id="cacheMsg" class="hint" role="status"></p>
           </div>
         </details>
@@ -266,7 +285,7 @@
           <button id="btnAppUpdate" class="full-btn secondary-btn">檢查軟體更新</button>
           <div id="appUpdateProgress" class="hint hidden">下載中 <span id="appUpdatePct">0</span>%</div>
           <button id="btnAppInstall" class="full-btn hidden" style="margin-top:8px;background:#2e9e5b;">重新啟動並安裝</button>
-          <p id="appUpdateMsg" class="hint" role="status"></p>
+          <p id="appUpdateMsg" role="status" class="hint"></p>
           <div class="settings-divider"></div>
           <h3 class="update-tool-title">下載工具 yt-dlp</h3>
           <p class="field-note">自動更新已啟用，每次啟動會在背景更新。</p>
@@ -285,12 +304,13 @@
   </div>
 
   <div id="dlBadge" class="dl-badge hidden"></div>
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" role="status" aria-live="polite" class="toast hidden"></div>
 
   <script src="bible.js"></script>
   <script src="../devotional-date.js"></script>
   <script src="../assignment-shared.js"></script>
   <script src="../worship-shared.js"></script>
+  <script src="session.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

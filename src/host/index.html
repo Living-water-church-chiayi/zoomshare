@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
-  <title>靈修班主持台</title>
+  <title>主持台｜靈修班主持助手</title>
   <link rel="stylesheet" href="host.css" />
   <script src="../window-title.js" defer></script>
 </head>
@@ -36,20 +36,39 @@
           <span>台北時間</span>
           <time id="hostClock" class="host-clock" aria-label="台北時間"></time>
         </div>
+        <div id="stageReader" class="stage-reader" hidden>
+          <div id="stagePage"></div>
+          <div id="stageChoices"></div>
+          <div id="stageNext" aria-live="polite"></div>
+          <button id="stageFinish" type="button" hidden>完成並回封面</button>
+        </div>
+        <button id="stageReopen" type="button" hidden>回到教材最後一頁</button>
         <div id="hostWorshipCountdown" class="host-worship-countdown hidden" data-tone="normal">
           <div><strong id="hostWorshipLabel">敬拜倒數</strong><small id="hostWorshipHint">至設定出點</small></div>
-          <span id="hostWorshipRemaining" class="host-worship-remaining" role="timer" aria-label="敬拜剩餘時間"></span>
+          <span id="hostWorshipRemaining" class="host-worship-remaining" role="timer" aria-labelledby="hostWorshipLabel"></span>
         </div>
       </div>
 
       <header class="console-header">
         <div>
-          <p class="eyebrow">PRIVATE HOST VIEW</p>
+          <span id="hostDay" class="eyebrow"></span>
           <h1>主持人服務控制台</h1>
         </div>
         <div id="connectionBadge" class="status-badge">連線中</div>
       </header>
 
+      <details id="prep" class="host-tools">
+        <summary id="prepSummary">預備檢查中…</summary>
+        <div id="prepList"></div>
+        <button id="prepRetry" type="button">重新檢查</button>
+      </details>
+      <div class="host-tools host-actions">
+        <button type="button" id="undoPick" disabled>復原</button>
+        <button type="button" id="swapPick" aria-pressed="false">對調</button>
+        <label>字級<select id="hostSize" name="hostSize"><option value="1">標準</option><option value="1.12">大</option><option value="1.24">特大</option></select></label>
+      </div>
+      <div id="pickHint" role="status"></div>
+      <div id="orderSummary"></div>
       <div id="meetingBar" class="meeting-bar">
         <span id="meetingState">尚未偵測到 Zoom 會議</span>
         <strong id="onlineCount">0 人在線</strong>
@@ -82,6 +101,7 @@
         </div>
         <div class="eligible-group">
           <h3><span>目前可讀經文</span><small id="scriptureTargetSummary"></small></h3>
+          <input id="scriptureSearch" name="scriptureSearch" type="search" autocomplete="off" placeholder="搜尋可安排的同工…" aria-label="搜尋經文朗讀同工" />
           <div id="scriptureEligibleList" class="eligible-list"></div>
         </div>
       </section>
@@ -97,11 +117,12 @@
           <small id="todaySharingNext"></small>
         </section>
         <div class="assignment-group">
-          <h3>竭誠獻上段落 <small id="utmostParagraphSummary">正在計算段落…</small></h3>
+          <h3>朗讀段落 <small id="utmostParagraphSummary">正在計算段落…</small></h3>
           <div id="utmostAssignments" class="assignment-grid"></div>
         </div>
         <div class="eligible-group">
-          <h3><span>目前可讀竭誠獻上</span><small id="utmostTargetSummary"></small></h3>
+          <h3><span>目前可讀教材</span><small id="utmostTargetSummary"></small></h3>
+          <input id="utmostSearch" name="utmostSearch" type="search" autocomplete="off" placeholder="搜尋可安排的同工…" aria-label="搜尋教材朗讀同工" />
           <div id="utmostEligibleList" class="eligible-list"></div>
         </div>
       </section>
@@ -125,6 +146,7 @@
   <script src="../devotional-date.js"></script>
   <script src="../presence-shared.js"></script>
   <script src="../assignment-shared.js"></script>
+  <script src="console.js"></script>
   <script src="host.js"></script>
 </body>
 </html>

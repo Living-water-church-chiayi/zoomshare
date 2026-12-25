@@ -101,7 +101,7 @@ assert.match(
 assert.match(main, /autoUpdater\.autoInstallOnAppQuit\s*=\s*false;/, 'Windows updater must not relaunch a downloaded installer on every later app quit');
 assert.match(main, /updater\.quitAndInstall\(true,\s*true\);/, 'Windows updates must install silently and relaunch the updated app');
 assert.match(main, /checkForUpdates\(\)[\s\S]*?isUpdateAvailable[\s\S]*?downloadUpdate\(\)/, 'Windows update downloads must be preceded by an update check');
-assert.match(renderer, /winInstallScheduled[\s\S]*?!winInstallScheduled[\s\S]*?winInstallScheduled = true;/, 'renderer must schedule automatic update installation only once');
+assert.doesNotMatch(renderer, /setTimeout\(\(\) => window\.api\.quitAndInstall/, 'download completion must wait for the user to request installation');
 assert.match(renderer, /if \(p\) await useImagePath\(p\);/g, 'image picker and drag/drop must await background save errors');
 assert.match(renderer, /seekFinishPromise[\s\S]*?seekFinishValue === requestedValue/, 'duplicate range change and pointer events must not commit the same worship seek twice');
 assert.match(
@@ -143,12 +143,9 @@ assert.match(nativeMacAudio, /AudioQueueReset/, 'native seek must flush queued o
 assert.match(nativeMacAudio, /ExtAudioFileSeek/, 'native seek must move the CoreAudio decoder position');
 assert.match(nativeMacAudio, /AudioQueueDispose/, 'native stop must dispose the CoreAudio output queue');
 assert.doesNotMatch(macBuildWorkflow, /CSC_IDENTITY_AUTO_DISCOVERY:\s*"?false"?/, 'public macOS releases must never allow unsigned artifacts');
-assert.match(macBuildWorkflow, /Signature=adhoc[\s\S]*?exit 1/, 'public macOS releases must fail verification for ad-hoc signatures');
-assert.match(macBuildWorkflow, /MAC_SELF_SIGNED_CSC_LINK/, 'public macOS releases must support the stable self-signed signing fallback');
-assert.match(macBuildWorkflow, /Mac releases require either Developer ID secrets or stable self-signed signing secrets[\s\S]*?exit 1/, 'public macOS releases must fail closed when all signing secrets are missing');
-assert.match(macBuildWorkflow, /-c\.mac\.notarize=true/, 'Developer ID macOS releases must require notarization');
-assert.match(macBuildWorkflow, /-c\.mac\.notarize=false[\s\S]*?-c\.mac\.timestamp=none/, 'self-signed macOS releases must disable notarization and timestamping explicitly');
-assert.match(macBuildWorkflow, /Authority=Lingxiu Cover Stable Signing/, 'self-signed macOS artifacts must be verified against the stable authority');
+assert.doesNotMatch(macBuildWorkflow, /MAC_SELF_SIGNED|timestamp=none/, 'release builds must never fall back to self-signing');
+assert.match(macBuildWorkflow, /-c\.forceCodeSigning=true -c\.mac\.notarize=true/, 'require Developer ID and notarization');
+assert.match(macBuildWorkflow, /Authority=Developer ID Application:[\s\S]*?xcrun stapler validate[\s\S]*?spctl --assess[\s\S]*?gh release upload/, 'verify Apple trust before upload');
 console.log('OK macOS packages declare no unused media capture permissions');
 
 const section = (contents, start, end) => {
@@ -184,7 +181,7 @@ assert.match(nativeControllerSource, /!nativeAudioActionStartsHelper\(command\.a
 assert.match(nativeControllerSource, /requestId[\s\S]*?settlePending/, 'native audio commands must wait for correlated helper acknowledgements');
 assert.match(main, /const sent = await nativeMacAudio\.send\(command\);/, 'native audio playback intent must update only after the helper accepts a command');
 const cleanCacheSource = section(main, 'async function cleanCache', '// ---------- 設定');
-assert.match(cleanCacheSource, /inflight\.keys\(\)/, 'cache cleanup must skip active downloads');
+assert.match(cleanCacheSource, /inflight\.has\(key\)/, 'cache cleanup must skip active downloads');
 assert.match(main, /const available = !!\(r && r\.isUpdateAvailable\)/, 'updater must honor electron-updater eligibility');
 assert.match(renderer, /let scriptureRequestToken = 0;/, 'scripture requests need stale-response protection');
 assert.match(renderer, /let worshipRequestToken = 0;/, 'worship requests need stale-response protection');
@@ -232,11 +229,6 @@ assert.match(
 assert.match(renderer, /const MAIN_TOOLBAR_HIDE_MS = 1000;/, 'cover toolbar must hide after one second');
 assert.match(renderer, /mainToolbarHovered[\s\S]*?return;/, 'cover toolbar must stay visible while hovered');
 assert.match(main, /setInterval\(pollMainWindowPointer, 50\)/, 'native dragging needs a lightweight pointer activity monitor');
-assert.match(
-  renderer,
-  /v\.addEventListener\('ended',[\s\S]*?backToCover\(\{ nextAfterWorship: true \}\);[\s\S]*?\}\);/,
-  'worship completion must advance directly to Scripture'
-);
 assert.match(renderer, /const WORSHIP_CONTROLS_HIDE_MS = 1000;/, 'worship controls must hide after one second');
 assert.match(
   renderer,
@@ -329,7 +321,7 @@ const missingApi = [...new Set(apiCalls.filter((name) => !exposedApi.has(name)))
 assert.deepStrictEqual(missingApi, [], `preload is missing renderer APIs: ${missingApi.join(', ')}`);
 console.log('OK preload API coverage');
 
-assert.match(main, /new BrowserWindow\(\{[\s\S]*?title: '靈修班主持台'/, 'host console must use a separate BrowserWindow');
+assert.match(main, /new BrowserWindow\(\{[\s\S]*?title: '主持台｜靈修班主持助手'/, 'host console must use a separate BrowserWindow');
 assert.match(main, /trustedHandle\('presence:pair'/, 'presence pairing IPC is missing');
 assert.match(main, /presenceManager\.scheduleToday/, 'private backend schedule must be preferred');
 assert.match(main, /schedule:clear-expired/, 'expired private schedule cache cannot be cleared');
@@ -337,7 +329,7 @@ assert.match(preload, /scheduleToday: \(url, options\)/, 'schedule refresh optio
 assert.match(preload, /clearExpiredScheduleCache/, 'schedule cache cleanup is not exposed to the renderer');
 assert.match(renderer, /refreshDailyReadingData\(\{ forceRefresh: true \}\)/, 'manual schedule refresh must bypass cache');
 assert.match(main, /if \(forceRefresh\) await presenceManager\.clearScheduleCache/, 'manual schedule refresh must discard the presence cache first');
-assert.match(renderer, /if \(dailyRefreshInFlight\)[\s\S]*?if \(!forceRefresh\) return dailyRefreshInFlight;[\s\S]*?await dailyRefreshInFlight/, 'manual schedule refresh must wait for and replace an automatic request');
+assert.match(renderer, /while \(dailyRefreshInFlight\)[\s\S]*?if \(!forceRefresh\) return dailyRefreshInFlight;[\s\S]*?await dailyRefreshInFlight/, 'manual schedule refresh must wait for and replace an automatic request');
 assert.match(renderer, /handleDailyReadingLifecycleWake[\s\S]*?clearExpiredScheduleCache/, 'window focus must clear an expired schedule cache');
 assert.match(preload, /openHostConsole/, 'main renderer cannot open the private host console');
 console.log('OK private host console wiring');
@@ -414,6 +406,13 @@ const packageJson = JSON.parse(read('package.json'));
 const packageLock = JSON.parse(read('package-lock.json'));
 const ciWorkflow = read('.github/workflows/ci.yml');
 const builderConfig = read('electron-builder.yml');
+const logo = fs.readFileSync(path.join(root, 'build/icon.png'));
+assert.ok(logo.equals(fs.readFileSync(path.join(root, 'src/renderer/images/app-icon.png'))),
+  'The host and projection windows must use the same logo as the build assets');
+assert.match(builderConfig, /^win:\s*\n  icon: build\/icon\.ico$/m);
+assert.match(builderConfig, /^mac:\s*\n  icon: build\/icon\.icns$/m);
+assert.match(builderConfig, /^  installerIcon: build\/icon\.ico$/m);
+assert.match(builderConfig, /^  uninstallerIcon: build\/icon\.ico$/m);
 const windowsInstallerInclude = read('build/installer.nsh');
 const setupMac = read('scripts/setup-mac.sh');
 assert.match(setupMac, /native\/macos\/main\.swift/, 'macOS helper setup must compile the reviewed native source');
@@ -427,7 +426,7 @@ assert.match(ciWorkflow, /test-packaged-smoke\.js/, 'Windows CI must launch the 
 assert.match(ciWorkflow, /ffprobe lingxiu-audio-player/, 'macOS CI must verify that the native audio helper is packaged');
 assert.match(
   builderConfig,
-  /^\s*artifactName:\s*lingxiu-cover-setup-\$\{version\}\.\$\{ext\}\s*$/m,
+  /^\s*artifactName:\s*class-host-assistant-setup-\$\{version\}\.\$\{ext\}\s*$/m,
   'Windows installer filename must match the ASCII path written to latest.yml'
 );
 assert.match(builderConfig, /^\s*include:\s*build\/installer\.nsh\s*$/m, 'Windows NSIS build must load the custom shortcut restore hook');
