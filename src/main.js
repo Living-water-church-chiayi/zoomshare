@@ -81,6 +81,7 @@ const DEFAULT_CONFIG = {
   scriptureStartCh: 5, scriptureStartV: 1,
   scriptureEndCh: 5, scriptureEndV: 25,
   readingExtra: '竭誠獻上',
+  coverMaterialAuto: true,
   dateAuto: true,
   dateManual: '',
   backgroundFile: '',
@@ -681,7 +682,7 @@ async function devotionalToday(peer) {
   const day = appDateKey();
   const result = workbook && sheetCsvUrl(workbook)?.split('?')[0] === sheetCsvUrl(DEFAULT_CONFIG.scheduleUrl).split('?')[0]
     ? await readDevotional(workbook)
-    : { ...await dailyBackup.fetch('utmost', day, '', fetchUtmostToday), dateKey: day };
+    : { ...await dailyBackup.fetch('utmost', day, '', fetchUtmostToday), label: '竭誠獻上', dateKey: day };
   if (day === appDateKey() && peer && !peer.isDestroyed()) peer.webContents.send('devotional:changed', result);
   return result;
 }
@@ -1516,6 +1517,7 @@ function sanitizeConfig(input) {
     scriptureEndCh: endCh,
     scriptureEndV: endV,
     readingExtra: boundedString(value.readingExtra, DEFAULT_CONFIG.readingExtra, 8000),
+    coverMaterialAuto: value.coverMaterialAuto !== false,
     dateAuto: value.dateAuto !== false,
     dateManual: boundedString(value.dateManual, '', 32),
     backgroundFile,
@@ -1572,6 +1574,7 @@ async function readConfigFile() {
 
 let configWriteQueue = null;
 let pendingSettings = null;
+let settingsWriteFailed = false;
 
 async function readConfig() {
   await configWriteQueue;
@@ -2286,7 +2289,13 @@ function registerIpc() {
     let serialized;
     try { serialized = JSON.stringify(cfg); } catch { throw new Error('設定格式不正確'); }
     if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024) throw new Error('設定內容過大');
-    await writeConfig(cfg);
+    try {
+      await writeConfig(cfg);
+      settingsWriteFailed = false;
+    } catch (error) {
+      settingsWriteFailed = true;
+      throw error;
+    }
     return { ok: true };
   });
 
@@ -2319,8 +2328,10 @@ function registerIpc() {
       if (!isPlainObject(request)) throw new Error('媒體要求格式不正確');
       const normalized = normalizeMediaRequest(request.url, request.kind, request.quality);
       const key = cacheKey(normalized.url, normalized.kind, normalized.quality);
+      const file = !inflight.has(key) && findCachedFile(normalized.url, normalized.kind, normalized.quality);
       return {
-        cached: !inflight.has(key) && !!findCachedFile(normalized.url, normalized.kind, normalized.quality),
+        cached: !!file,
+        ...(file && normalized.kind === 'video' && { path: fileUrl(file) }),
         downloading: inflight.has(key)
       };
     }
@@ -2345,6 +2356,13 @@ function registerIpc() {
 
   // ---------- 應用程式更新 ----------
   trustedHandle('app:version', () => app.getVersion());
+  ipcMain.handle('app:update', (event, action, revision) => {
+    if (!isTrustedIpcSender(event) || event.sender !== mainWindow?.webContents) {
+      throw new Error('請從應用程式主畫面執行軟體更新');
+    }
+    if (action === 'state') return appUpdates.snapshot();
+    return appUpdates.command(action, revision, 'main');
+  });
   ipcMain.handle('host:app-update', (event, action, revision) => {
     if (!isTrustedIpcSender(event) || event.sender !== hostWindow?.webContents) {
       throw new Error('請從主持台執行軟體更新');
@@ -2704,6 +2722,7 @@ async function createWindow() {
     if (!mayEndProjection(window)) event.preventDefault();
   });
   window.on('closed', () => {
+    appUpdates.mainClosed();
     projectionStage = null;
     DevotionalDate.lock('');
     updateHostWorshipPlayback(null);
@@ -2862,15 +2881,22 @@ function setupAutoUpdater() {
     install() {
       // Squirrel may spend several seconds validating the ZIP after the
       // decision to restart. Don't allow a fresh projection in that interval.
-      if (!usableWindow(mainWindow) || projectionStage?.locked) return { ok: false };
+      if (!usableWindow(mainWindow) || projectionStage?.locked || projectionStage?.step !== 'cover' ||
+          settingsWriteFailed || configWriteQueue || presenceManager.assignmentSaveQueue) return { ok: false };
       mainWindow.setEnabled(false);
       const result = requestUpdateInstallation();
       if (!result.ok && usableWindow(mainWindow)) mainWindow.setEnabled(true);
       return result;
     },
     openRelease: openApprovedExternal,
-    flush: () => Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]),
+    async flush() {
+      while (configWriteQueue || presenceManager.assignmentSaveQueue) {
+        await Promise.all([configWriteQueue, presenceManager.assignmentSaveQueue]);
+      }
+      if (settingsWriteFailed || presenceManager.assignmentDraft?.error) throw new Error('設定或排班儲存失敗');
+    },
     notify(state) {
+      if (usableWindow(mainWindow)) mainWindow.webContents.send('app:update-state', state);
       if (usableWindow(hostWindow)) hostWindow.webContents.send('host:update-state', state);
     }
   });

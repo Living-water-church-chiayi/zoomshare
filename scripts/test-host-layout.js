@@ -68,6 +68,7 @@ async function run() {
     useContentSize: true,
     show: false,
     webPreferences: {
+      partition: 'host-layout-test',
       preload: path.join(projectRoot, 'src', 'host', 'host-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -86,7 +87,21 @@ async function run() {
   });
   ipcMain.handle('host:app-update', (_, action, revision) =>
     action === 'state' ? updates.snapshot() : updates.command(action, revision));
-  await window.loadFile(path.join(projectRoot, 'src', 'host', 'index.html'));
+  const loadHost = () => window.loadFile(path.join(projectRoot, 'src', 'host', 'index.html'));
+  const evaluate = expression => window.webContents.executeJavaScript(expression);
+  const themeState = () => evaluate(`[$('hostTheme').value, document.documentElement.dataset.theme]`);
+  await loadHost();
+  assert.deepEqual(await themeState(), ['plum', 'plum']);
+  await evaluate(`
+    $('hostSize').value = '1.24'; $('hostSize').dispatchEvent(new Event('change'));
+    $('hostTheme').value = 'ocean'; $('hostTheme').dispatchEvent(new Event('change'));
+  `);
+  await loadHost();
+  assert.deepEqual(await themeState(), ['ocean', 'ocean']);
+  assert.equal(await evaluate(`$('hostSize').value`), '1.24');
+  await evaluate(`localStorage.setItem('hostTheme', 'unknown'); localStorage.removeItem('hostSize')`);
+  await loadHost();
+  assert.deepEqual(await themeState(), ['plum', 'plum']);
   await new Promise((resolve) => setTimeout(resolve, 200));
 
   async function measureConsole() {
@@ -247,6 +262,32 @@ async function run() {
   assert.equal(selected.name, '王小明');
   assert.equal(selected.candidateSelected, true);
   assert.match(selected.details, /已安排・本週閱讀/);
+  const themes = await evaluate(`(() => {
+    const card = document.querySelector('#scriptureAssignments .active');
+    const picked = document.querySelector('#scriptureEligibleList .selected');
+    const menu = $('hostTheme');
+    $('hostSize').value = '1.24';
+    $('hostSize').dispatchEvent(new Event('change'));
+    const result = Array.from(menu.options, option => {
+      menu.value = option.value;
+      menu.dispatchEvent(new Event('change'));
+      const active = getComputedStyle(card);
+      const button = getComputedStyle(picked);
+      return [option.text, active.borderColor, active.backgroundColor,
+        card.isConnected && picked.isConnected && selected.scripture[0] === 'reader' && activeSlots.scripture === 1,
+        button.backgroundColor === active.backgroundColor && getComputedStyle(picked.firstChild, '::before').content.includes('✓'),
+        $('hostSize').value === '1.24' && document.body.scrollWidth <= innerWidth && menu.getBoundingClientRect().right <= innerWidth];
+    });
+    $('hostSize').value = '1';
+    $('hostSize').dispatchEvent(new Event('change'));
+    return result;
+  })()`);
+  assert.deepEqual(themes, [
+    ['松柏綠', 'rgb(35, 94, 80)', 'rgb(226, 239, 232)', true, true, true],
+    ['海藍', 'rgb(23, 89, 151)', 'rgb(229, 241, 255)', true, true, true],
+    ['胡桃棕', 'rgb(131, 76, 46)', 'rgb(245, 230, 214)', true, true, true],
+    ['梅紫', 'rgb(112, 72, 130)', 'rgb(239, 232, 246)', true, true, true]
+  ]);
   // Let the debounced assignment save settle before injecting later snapshots.
   await new Promise((resolve) => setTimeout(resolve, 350));
 
@@ -331,13 +372,14 @@ async function run() {
     const input = document.createElement('input'); document.body.appendChild(input);
     input.focus(); send('ArrowLeft', {}, input); input.remove();
     send('ArrowRight', {}, document.querySelector('.all-online summary'));
+    send('ArrowRight', {}, $('hostTheme'));
     const editor = document.createElement('div'); editor.contentEditable = 'true'; document.body.appendChild(editor);
     send('ArrowRight', {}, editor); editor.remove();
     return results;
   })()`);
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.deepEqual(readingKeys, ['ArrowLeft', 'ArrowRight']);
-  assert.deepEqual(consumedKeys, [true, true, ...Array(11).fill(false)], 'text input, menus, repeat and modified keys must retain their normal behavior');
+  assert.deepEqual(consumedKeys, [true, true, ...Array(12).fill(false)], 'text input, menus, repeat and modified keys must retain their normal behavior');
   state = { ...state,
     roster: [...state.roster, { memberId: 'past', name: '昨天讀過的人', aliases: [], enabled: true, canReadScripture: true, canReadUtmost: true }],
     snapshot: { ...state.snapshot, participants: [...state.snapshot.participants, { sessionId: 'p7', displayName: '昨天讀過的人' }] },

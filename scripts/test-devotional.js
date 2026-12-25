@@ -116,6 +116,18 @@ test('manual balances reading length across consecutive ranges without counting 
   assert.ok(manualParagraphSegments('').every(s => !s.active));
 });
 
+test('an enabled day uses only that row, including the holiday note between volumes', () => {
+  const plan = [header, fallback,
+    ['2027-01-05','嚴肅會','上冊第1週','','TRUE'], ['2027-01-06','嚴肅會','上冊第2週','','TRUE'],
+    ['2027-02-04','','','','TRUE','小年夜休息'], ['2027-02-05','嚴肅會','下冊第1週','','TRUE'],
+    ['2027-02-23','嚴肅會','下冊第1天','','TRUE'], ['2027-02-24','','','','FALSE','休息']];
+  for (const [day, key] of [['01-05','上冊第1週'],['01-06','上冊第2週'],['02-05','下冊第1週'],['02-23','下冊第1天']]) {
+    assert.deepEqual(chooseReading(plan, '2027-' + day).keys, [key]);
+  }
+  assert.deepEqual(chooseReading(plan, '2027-02-04'), { label:'休息', rest:true, note:'小年夜休息' });
+  assert.deepEqual(chooseReading(plan, '2027-02-24'), { label:'竭誠獻上' });
+});
+
 test('the same app session picks up new lower volume text on refresh without a PDF or restart', async () => {
   const friday = new Date('2027-02-05T00:30:00Z');
   const plan = [header.join(','), fallback.join(','), '2027-02-05,嚴肅會,下冊第1週,,TRUE'].join('\n');
@@ -125,7 +137,9 @@ test('the same app session picks up new lower volume text on refresh without a P
       '篇次,出處,標題,正文,重點,禱告\n下冊第1週,經文,試讀,"' + body + '",不投影,不投影',
     manual: manualReader()
   });
-  assert.match((await read(workbook, friday)).error, /下冊第1週 尚未錄入/);
+  const missing = await read(workbook, friday);
+  assert.match(missing.error, /下冊第1週 尚未錄入/);
+  assert.deepEqual(missing.plannedKeys, ['下冊第1週']);
   body = '第一段\n第二段';
   const result = await read(workbook, friday);
   assert.equal(result.body, '第一段\n\n第二段');

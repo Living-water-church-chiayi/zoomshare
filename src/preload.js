@@ -26,8 +26,14 @@ contextBridge.exposeInMainWorld('api', {
   ytDlpVersion: () => ipcRenderer.invoke('ytdlp:version'),
   ytDlpStatus: (check = false) => ipcRenderer.invoke('ytdlp:status', check),
 
-  // 投影視窗只讀取版本，更新操作由主持台負責。
+  // The main process validates the window, revision and presentation state.
   appVersion: () => ipcRenderer.invoke('app:version'),
+  appUpdate: (action, revision) => ipcRenderer.invoke('app:update', action, revision),
+  onUpdateState: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('app:update-state', listener);
+    return () => ipcRenderer.removeListener('app:update-state', listener);
+  },
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   openHostConsole: () => ipcRenderer.invoke('host:open'),
   onHostReadingArrow: (callback) => {

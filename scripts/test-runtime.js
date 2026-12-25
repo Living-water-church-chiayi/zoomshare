@@ -101,7 +101,7 @@ function loadFunctions(source, names, globals = {}) {
     worshipRangePreview: false,
     worshipMarkerDrag: null,
     worshipMarkerPreview: null,
-    pendingSettingsSave: 0, savedCutoff: undefined, cfg: {}, clearEdits() {}, renderConsole() {}, flowStep: 'cover', trialEdge: '', sendStage() {}, setLiveStep() {}, checkVideo() {}, cachedRest: () => false,
+    pendingSettingsSave: 0, savedCutoff: undefined, cfg: {}, clearEdits() {}, renderConsole() {}, flowStep: 'cover', trialEdge: '', settingsTrial: false, sendStage() {}, setLiveStep() {}, checkVideo() {}, cachedRest: () => false,
     worshipTransportToken: 0,
     worshipEnvelopeVolume: 1,
     worshipEnvelopeTimer: 1,
@@ -362,6 +362,28 @@ test('presentation or closing the host during download cancels restart, not the 
     await click();
     assert.deepEqual(calls, ['save', 'save', 'install']);
   }
+});
+
+test('closing the host keeps a main-window download and its one restart request', async () => {
+  let finish;
+  const { updates, calls } = hostUpdates({download: () => new Promise(resolve => { finish = resolve; })});
+  await updates.start();
+  const rev = updates.snapshot().revision;
+  const pending = updates.command('update', rev, 'main');
+  await updates.command('update', rev, 'host');
+  updates.hostClosed();
+  finish({ok:true});
+  await pending;
+  assert.deepEqual(calls, ['save', 'install']);
+});
+
+test('a failed settings write prevents restart and supports retry', async () => {
+  const {updates,calls,click} = hostUpdates({flush:async () => { throw new Error('save failed'); }});
+  await updates.start();
+  await click();
+  assert.equal(updates.snapshot().phase,'error');
+  assert.match(updates.snapshot().message,/資料尚未儲存/);
+  assert.deepEqual(calls,['download']);
 });
 
 test('a projection started while saving must also block the restart', async () => {
@@ -1552,7 +1574,7 @@ test('ignores transient video pause while a playing worship seek should resume',
   elements.wDur = { textContent: '' };
   elements.wCur = { textContent: '' };
   elements.worshipLoading = { textContent: '', classList: { add() {}, remove() {} } };
-  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut']) elements[id] = listenerElement();
+  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut', 'editTrial']) elements[id] = listenerElement();
   elements.wPlay = listenerElement();
   elements.wBackTop = listenerElement();
   elements.wReturn = listenerElement();
@@ -1719,7 +1741,7 @@ test('schedules Mac worship recovery instead of stopping audio after an unexpect
   elements.wDur = { textContent: '' };
   elements.wCur = { textContent: '' };
   elements.worshipLoading = { textContent: '', classList: { add() {}, remove() {} } };
-  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut']) elements[id] = listenerElement();
+  for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut', 'editTrial']) elements[id] = listenerElement();
   elements.wPlay = listenerElement();
   elements.wBackTop = listenerElement();
   elements.wReturn = listenerElement();
@@ -4228,7 +4250,7 @@ for (const native of [false, true]) {
         addEventListener(type, handler) { this.listeners[type] = handler; },
         classList: { contains: () => true, add() {}, remove() {} }
       });
-      for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut', 'worshipVideo', 'wSeek', 'wPlay', 'worshipControls', 'wBackTop', 'wReturn', 'worshipLoading', 'settingsPanel']) {
+      for (const id of ['wTryIn', 'wTryOut', 'tryIn', 'tryOut', 'editTrial', 'worshipVideo', 'wSeek', 'wPlay', 'worshipControls', 'wBackTop', 'wReturn', 'worshipLoading', 'settingsPanel']) {
         elements[id] = element();
       }
       const video = Object.assign(elements.worshipVideo, {

@@ -28,7 +28,10 @@ function chooseReading(rows, key) {
   if (!choices.length) return { label: UTMOST };
   const [date, label, first, second] = choices[0];
   if (label === UTMOST || label === BREAD) return { label };
-  if (date !== '預設' && ['休息', '暫停聚會'].includes(label)) return { label: '休息', rest: true, note: choices[0][5] || '暫停聚會' };
+  const note = choices[0][5] || '';
+  // The current plan also has enabled rows with a holiday in F and empty B–D.
+  const holiday = !label && !first && !second && /(?:休息|暫停聚會|停課)$/.test(note);
+  if (date !== '預設' && (holiday || ['休息', '暫停聚會'].includes(label))) return { label: '休息', rest: true, note: note || '暫停聚會' };
   if (![MANUAL, '自訂教材'].includes(label) || date === '預設' || !first || first === second) {
     throw new Error('請確認教材及篇次，預設只能選每日讀物');
   }
@@ -97,7 +100,9 @@ function createReader({ getText, utmost, bread, manual, backup }) {
         if (last === saved) last = null;
         await backup?.write('material', key, workbook, null);
       }
-      return { ok: false, dateKey: key, label: choice?.label || '靈修教材', error: error.message };
+      // A confirmed plan still identifies the book if the text is missing.
+      return { ok: false, dateKey: key, label: choice?.label || '靈修教材',
+        ...(choice?.keys && { plannedKeys: choice.keys }), error: error.message };
     }
   }
   return (workbook, now = new Date()) => {

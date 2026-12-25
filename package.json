@@ -1,7 +1,7 @@
 {
   "name": "lingxiu-cover",
   "productName": "靈修班主持助手",
-  "version": "1.0.56",
+  "version": "1.0.57",
   "description": "靈修班主持助手，用於敬拜播放、經文投影與主持人排班 (Windows/macOS)",
   "main": "src/main.js",
   "author": "",

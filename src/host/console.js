@@ -45,11 +45,22 @@ function swapCard(card) {
   return true;
 }
 
+function setupDisplayOption(id, apply) {
+  const select = $(id);
+  try {
+    const saved = localStorage.getItem(id);
+    if (Array.from(select.options).some(option => option.value === saved)) select.value = saved;
+  } catch { /* Use the default when local preferences are unavailable. */ }
+  apply(select.value);
+  select.onchange = () => {
+    apply(select.value);
+    try { localStorage.setItem(id, select.value); } catch { /* Keep the change for this session. */ }
+  };
+}
+
 function setupConsole() {
-  const size = $('hostSize');
-  const saved = localStorage.getItem('hostSize');
-  if (['1','1.12','1.24'].includes(saved)) size.value = saved;
-  size.onchange = () => { localStorage.setItem('hostSize', size.value); updateHostDisplayScale(); };
+  setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
+  setupDisplayOption('hostSize', updateHostDisplayScale);
   for (const kind of ['scripture', 'utmost']) {
     $(kind + 'Search').oninput = () => renderEligibleList(kind, stageRoster);
   }

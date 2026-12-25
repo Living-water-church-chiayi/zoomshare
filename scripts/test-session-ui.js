@@ -14,6 +14,7 @@ async function run() {
     webPreferences: { session: sandbox, sandbox: true, backgroundThrottling: false,
       preload: path.resolve(__dirname, '../src/preload.js') } });
   let cfg = {
+    title1:'靈修班即將開始', title2:'歡迎聖靈與我們同在', title3:'讓我們一起預備聖經', scriptureLabel:'本日經文：',
     preparationTime: '10:00', dateAuto: true, scriptureBook: '約翰福音', scriptureStartCh: 1,
     scriptureEndCh: 1, scriptureStartV: 1, scriptureEndV: 8, musicVolume: .3, scheduleEnabled: false,
     readingExtra: '竭誠獻上', worshipTitle: '測試曲目', worshipTitleUrl: 'https://youtu.be/aaaaaaaaaaa',
@@ -21,13 +22,37 @@ async function run() {
   };
   let stage, history = {};
   let fail = false;
-  ipcMain.on('stage:state', (_, value) => { stage = value; });
+  let finishDownload, downloads = 0, installs = 0, peer;
+  const updates = require('../src/app-updates').createAppUpdates({
+    enabled:true, current:'1.0.56', manual:false,
+    lookup:async () => ({version:'1.0.57',available:true}),
+    download:() => new Promise(resolve => { downloads++; finishDownload = resolve; }),
+    flush:async () => {}, install:() => { installs++; return {ok:true}; },
+    notify:state => {
+      window.webContents.send('app:update-state',state);
+      if (peer && !peer.isDestroyed()) peer.webContents.send('host:update-state',state);
+    }
+  });
+  for (const [channel, owner] of [['app:update','main'],['host:app-update','host']]) {
+    ipcMain.handle(channel, (_,action,revision) => action === 'state' ? updates.snapshot() : updates.command(action,revision,owner));
+  }
+  ipcMain.on('stage:state', (_, value) => { stage = value; updates.setLive(!!stage.locked || stage.step !== 'cover'); });
   for (const [channel, result] of Object.entries({
-    'app:version':'1.0.54', 'cache:size': 0, 'ytdlp:status': {}, 'schedule:clear-expired': false, 'win:mode': true,
-    'media:status': { cached: true }, 'native-audio:available': false, 'native-audio:command': { ok: true },
+    'app:version':'1.0.56', 'cache:size': 0, 'ytdlp:status': {}, 'schedule:clear-expired': false, 'win:mode': true,
+    'stage:current': null, 'host:worship-playback':{active:false}, 'presence:state':{configured:false}, 'host:scripture-current':null,
+    'host:utmost-today': { ok:true, label:'竭誠獻上', body:'測試內容' },
+    'native-audio:available': false, 'native-audio:command': { ok: true },
     'bible:passage': { ok: true, body: '1 測試經文' },
     'utmost:today': { ok: true, title: '測試教材', label: '竭誠獻上', body: '第一段。\n\n第二段。' }
   })) ipcMain.handle(channel, () => result);
+  let available = true;
+  let finishOld;
+  ipcMain.handle('media:status', () => ({ cached: available }));
+  ipcMain.handle('media:ensure', (_, { url }) => {
+    if (url.endsWith('bbbbbbbbbbb')) return new Promise(resolve => { finishOld = resolve; });
+    return available ? { ok: true } : { ok: false, error: '測試斷線' };
+  });
+  ipcMain.handle('youtube:metadata', () => ({ ok: true, title: '測試曲目' }));
   ipcMain.handle('config:get', () => ({cfg}));
   ipcMain.handle('config:set', (_, value) => {
     if (fail) throw new Error('simulated disk failure');
@@ -51,8 +76,58 @@ async function run() {
   }
   await window.loadFile(path.resolve(__dirname, '../src/renderer/index.html'));
   await until('!!cachedUtmost?.ok && !!cachedBible?.ok');
+  const preview = async name => {
+    if (!process.env.UPDATE_PREVIEW) return;
+    await wait(260);
+    fs.writeFileSync(process.env.UPDATE_PREVIEW + '-' + name + '.png', (await wc.capturePage()).toPNG());
+  };
+  await updates.start();
+  await until("$('coverUpdate').offsetHeight > 0");
+  await preview('cover');
+  for (const [width,height] of [[480,270],[980,552]]) {
+    window.setContentSize(width,height);
+    await until(`innerWidth === ${width}`);
+    assert.ok(await js("$('coverUpdate').getBoundingClientRect().bottom <= document.querySelector('.overlay-top').getBoundingClientRect().top"));
+  }
+  await js("$('coverDefer').click()");
+  await until("$('coverUpdate').hidden && $('softwareCheck').textContent === '查看更新'");
+  await js("openSettings('general');$('softwareCheck').click()");
+  await until("!$('softwareInstall').hidden && $('coverUpdate').offsetHeight === 0");
+  await preview('settings');
+  await js("$('softwareInstall').click();$('softwareInstall').click()");
+  await until("!$('softwareProgress').hidden");
+  assert.equal(downloads,1);
+  updates.progress(42);
+  await until("$('softwareProgress').value === 42");
+  await preview('progress');
+  await js("closeSettings(); setLiveStep('worship')");
+  await until("$('coverUpdate').hidden");
+  finishDownload({ok:true});
+  await wait(60);
+  assert.equal(installs,0);
+  await js("setLiveStep('cover')");
+  await until("$('coverUpdateTitle').textContent.includes('已下載完成')");
   assert.equal(stage.video, '已備妥');
   assert.ok(stage.material.includes('測試教材'));
+  assert.deepEqual(await js(`(() => {
+    const today = appDateKey();
+    const saved = cachedUtmost;
+    const lines = [];
+    for (const value of [
+      {ok:true, label:'嚴肅會禱告手冊',entries:[{id:'上冊第1週'}]},
+      {ok:true, label:'嚴肅會禱告手冊',entries:[{id:'上冊第2週'}]},
+      {ok:true, label:'休息',rest:true,title:'小年夜休息'},
+      {ok:false,label:'嚴肅會禱告手冊',plannedKeys:['下冊第1天'],error:'正文缺漏'}
+    ]) {
+      acceptDevotional(value, today);
+      lines.push($('readingLines').lastChild.textContent.replace('2027 全國',''));
+      if (value.rest) lines.push($('readingLines').children.length);
+    }
+    cachedUtmostDateKey = '2000-01-01'; applyCover(null);
+    lines.push($('readingLines').lastChild.textContent);
+    acceptDevotional(saved, today);
+    return lines;
+  })()`), ['嚴肅會禱告手冊（上）第1週','嚴肅會禱告手冊（上）第2週','小年夜休息',1,'嚴肅會禱告手冊（下）第1天','教材待確認']);
   await js("openSettings('media'); $('songs').open = true");
   await until("!!$('songScope').textContent");
   assert.equal(Object.keys(history).length, 0);
@@ -63,6 +138,56 @@ async function run() {
     await wait(350);
     fs.writeFileSync(process.env.SESSION_PREVIEW, (await wc.capturePage()).toPNG());
   }
+  await js("$('songs').open=false");
+  assert.match(await js("$('weeklySummary').textContent"), /本週已確認/);
+  peer = new BrowserWindow({ show:false, webPreferences:{ session:sandbox, sandbox:true, preload:path.resolve(__dirname,'../src/host/host-preload.js') } });
+  await peer.loadFile(path.resolve(__dirname, '../src/host/index.html'));
+  await wait(100);
+  assert.equal(await peer.webContents.executeJavaScript("$('updateHeadline').textContent"), await js("$('coverUpdateTitle').textContent"));
+  await peer.webContents.executeJavaScript("$('deferUpdate').click()");
+  await until("$('softwareCheck').textContent === '查看更新'");
+  await js("$('softwareCheck').click()");
+  await until("!$('softwareInstall').hidden");
+  const originalInk = await js("getComputedStyle($('readingLines')).color");
+  await peer.webContents.executeJavaScript("$('hostTheme').value='ocean'; $('hostTheme').dispatchEvent(new Event('change'))");
+  await until("$('settingsPanel').dataset.theme === 'ocean'");
+  assert.equal(await js("getComputedStyle($('readingLines')).color"), originalInk);
+  peer.destroy();
+  updates.hostClosed();
+  await js("$('softwareInstall').click()");
+  await until("$('softwareStatus').textContent.includes('正在安裝')");
+  assert.equal(installs,1);
+  assert.equal(downloads,1);
+  updates.installationFailed();
+  await until("$('softwareInstall').textContent.includes('重試')");
+  available = false;
+  const changeSong = id => js(`$('inWorshipUrl').value='https://youtu.be/${id}'; $('inWorshipUrl').dispatchEvent(new Event('change'))`);
+  await changeSong('bbbbbbbbbbb');
+  for (let n=0; n<100 && !finishOld; n++) await wait(10);
+  assert.ok(finishOld);
+  await changeSong('ccccccccccc');
+  await until("$('videoStatus').textContent.includes('測試斷線') && !$('retryVideo').hidden");
+  finishOld({ok:true});
+  await wait(80);
+  assert.equal(stage.video,'下載失敗');
+  assert.match(await js("$('weeklySummary').textContent"), /與本機設定不同/);
+  assert.equal(Object.values(history)[0].id,'aaaaaaaaaaa');
+  available = true;
+  await js("$('retryVideo').click()");
+  await until("$('videoStatus').textContent === '已備妥'");
+  assert.deepEqual(await js(`(() => {
+    videoDuration = 8; updateRangeTracks();
+    $('startTrack').value = '2'; $('startTrack').dispatchEvent(new Event('input'));
+    document.querySelector('[data-adjust=start][value="1"]').click();
+    $('endTrack').value = '1'; $('endTrack').dispatchEvent(new Event('input'));
+    const range = [cfg.worshipStartSeconds,cfg.worshipEndSeconds];
+    $('worshipEndSeconds').value = '9'; collectSettings();
+    range.push(cfg.worshipEndSeconds, $('settingsSaveHint').classList.contains('has-error'));
+    fillWorshipTime('worshipEnd', null); collectSettings();
+    range.push(cfg.worshipEndSeconds, $('endTrack').value);
+    $('inMusicUrl').value='https://youtu.be/ddddddddddd'; $('inMusicUrl').dispatchEvent(new Event('change'));
+    return [...range, musicDesired, musicPlaying];
+  })()`), [3,4,4,true,null,'8',false,false]);
   fail = true;
   await js("selectSettingsTab('daily'); $('preparationTime').value = '09:15'; $('preparationTime').dispatchEvent(new Event('change'))");
   await until("!$('retrySave').hidden");

@@ -1,0 +1,39 @@
+/* Scope the palette to the host document or to the settings panel only. */
+[data-theme] {
+  --primary: #704882;
+  --primary-soft: #efe8f6;
+  --wash: #faf9fc;
+  --paper: #fffeff;
+  --ink: #2c2434;
+  --muted: #675e70;
+  --line: #dfdae6;
+  --primary-hover: color-mix(in srgb, var(--primary) 82%, black);
+  --focus-ring: color-mix(in srgb, var(--primary) 20%, transparent);
+}
+[data-theme="pine"] {
+  --primary: #235e50;
+  --primary-soft: #e2efe8;
+  --wash: #fafaf6;
+  --paper: #fffffd;
+  --ink: #202e29;
+  --muted: #59655e;
+  --line: #d5ddd6;
+}
+[data-theme="ocean"] {
+  --primary: #175997;
+  --primary-soft: #e5f1ff;
+  --wash: #f7faff;
+  --paper: #ffffff;
+  --ink: #172c42;
+  --muted: #52647a;
+  --line: #d1dce8;
+}
+[data-theme="walnut"] {
+  --primary: #834c2e;
+  --primary-soft: #f5e6d6;
+  --wash: #fbf6ee;
+  --paper: #fffdf9;
+  --ink: #352b26;
+  --muted: #6e5e53;
+  --line: #e1d6c9;
+}

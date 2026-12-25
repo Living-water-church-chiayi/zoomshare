@@ -42,6 +42,7 @@ const sourceFiles = [
   'src/host/index.html',
   'src/host/host.css',
   'src/renderer/app.js',
+  'src/renderer/updates.js',
   'src/renderer/bible.js',
   'src/renderer/index.html',
   'src/renderer/style.css',
@@ -103,7 +104,9 @@ assert.match(
 assert.match(main, /autoUpdater\.autoInstallOnAppQuit\s*=\s*false;/, 'Windows updater must not relaunch a downloaded installer on every later app quit');
 assert.match(main, /updater\.quitAndInstall\(true,\s*true\);/, 'Windows updates must install silently and relaunch the updated app');
 assert.match(main, /checkForUpdates\(\)[\s\S]*?isUpdateAvailable[\s\S]*?downloadUpdate\(\)/, 'Windows update downloads must be preceded by an update check');
-assert.doesNotMatch(renderer + read('src/preload.js') + read('src/renderer/index.html'), /updateBanner|app:new-version|onUpdateAvailable|app:downloadUpdate|app:quitAndInstall|host:app-update/, 'projection must not handle app update prompts or installations');
+assert.doesNotMatch(renderer + read('src/preload.js') + read('src/renderer/updates.js'), /app:downloadUpdate|app:quitAndInstall|host:app-update/, 'cover updates must use the shared state machine and their own trusted channel');
+assert.match(main, /mainWindow\.webContents\.send\('app:update-state'/);
+assert.match(main, /ipcMain\.handle\('app:update'[\s\S]*?!isTrustedIpcSender\(event\) \|\| event.sender !== mainWindow\?\.webContents/);
 assert.match(main, /hostWindow\.webContents\.send\('host:update-state'/);
 assert.match(main, /!isTrustedIpcSender\(event\) \|\| event.sender !== hostWindow\?\.webContents/);
 assert.match(renderer, /if \(p\) await useImagePath\(p\);/g, 'image picker and drag/drop must await background save errors');

@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="plum">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <title>主持台｜靈修班主持助手</title>
+  <link rel="stylesheet" href="../themes.css" />
   <link rel="stylesheet" href="host.css" />
   <script src="../window-title.js" defer></script>
 </head>
@@ -80,7 +81,15 @@
       <div class="host-tools host-actions">
         <button type="button" id="undoPick" disabled>復原</button>
         <button type="button" id="swapPick" aria-pressed="false">對調</button>
-        <label>字級<select id="hostSize" name="hostSize"><option value="1">標準</option><option value="1.12">大</option><option value="1.24">特大</option></select></label>
+        <div class="display-options">
+          <label>字級<select id="hostSize" name="hostSize"><option value="1">標準</option><option value="1.12">大</option><option value="1.24">特大</option></select></label>
+          <label>配色<select id="hostTheme" name="hostTheme">
+            <option value="pine">松柏綠</option>
+            <option value="ocean">海藍</option>
+            <option value="walnut">胡桃棕</option>
+            <option value="plum" selected>梅紫</option>
+          </select></label>
+        </div>
       </div>
       <div id="pickHint" role="status"></div>
       <div id="orderSummary"></div>
