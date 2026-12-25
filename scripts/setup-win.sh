@@ -60,7 +60,15 @@ download \
   "https://github.com/denoland/deno/releases/download/v$DENO_VERSION/deno-x86_64-pc-windows-msvc.zip" \
   "$TMP_DIR/deno.zip"
 verify_sha256 "$TMP_DIR/deno.zip" "37e3a8e5f4ee360d08bbeec9ee07fdcaa9dcd1a39d4aeaac5807354aec557451"
-unzip -q -o "$TMP_DIR/deno.zip" -d "$TMP_DIR/deno"
+if command -v unzip >/dev/null 2>&1; then
+  unzip -q -o "$TMP_DIR/deno.zip" -d "$TMP_DIR/deno"
+else
+  # Some hosted Git Bash images omit unzip. Use the built-in PowerShell
+  # archiver with native paths and pass the paths as data, not script text.
+  DENO_ARCHIVE="$(cygpath -w "$TMP_DIR/deno.zip")" DENO_DEST="$(cygpath -w "$TMP_DIR/deno")" \
+    powershell.exe -NoProfile -NonInteractive -Command \
+      'Expand-Archive -LiteralPath $env:DENO_ARCHIVE -DestinationPath $env:DENO_DEST -Force -ErrorAction Stop'
+fi
 
 echo "下載 FFmpeg 6.1.1 精簡靜態版 ..."
 download \
