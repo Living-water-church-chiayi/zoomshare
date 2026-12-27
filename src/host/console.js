@@ -44,7 +44,8 @@ function swapCard(card) {
   }
   if (!swapFirst) {
     swapFirst = { kind, i };
-    $('pickHint').textContent = '已選第 ' + (i + 1) + ' 位，再點另一個分段';
+    const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
+    $('pickHint').textContent = '已選 ' + segments[i].label + '，再點另一個分段';
     return true;
   }
   const j = swapFirst.i;
@@ -193,16 +194,29 @@ function renderConsole(derived) {
   for (const i of slots) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = '第 ' + (i + 1) + ' 位 ' + name(kind, i);
+    button.textContent = segments[i].label + ' ' + name(kind, i);
     button.setAttribute('aria-pressed', String(i === readingSlot));
     button.onclick = () => { readingSlot = i; renderConsole(stageRoster); choices.children[slots.indexOf(i)]?.focus({ preventScroll: true }); };
     choices.append(button);
   }
   const current = segments[readingSlot];
   const next = segments.findIndex((segment, i) => i > readingSlot && segment.active !== false);
-  const after = next >= 0 ? '下一位 ' + name(kind, next) : kind === 'scripture' ? '接著讀' + book + ' · ' + name('utmost', 0) :
-    stage.page === stage.pages ? '最後一頁' : '下一頁續讀';
-  $('stageNext').textContent = current ? current.label + ' · ' + after : '等待分段';
+  const continues = current && stage.page < stage.pages && (kind === 'scripture'
+    ? stage.nextReader === readingSlot + 1
+    : stage.nextParagraph >= current.startParagraph && stage.nextParagraph <= current.endParagraph);
+  let after;
+  if (continues) {
+    after = '下一頁續讀';
+  } else if (next >= 0 && slots.includes(next)) {
+    after = selected[kind][next] ? '接著由 ' + name(kind, next) + ' 朗讀' : '下一段待安排';
+  } else if (next >= 0) {
+    after = '接著讀 ' + segments[next].label + ' · ' + name(kind, next);
+  } else if (kind === 'scripture') {
+    after = '接著讀' + book + ' · ' + name('utmost', 0);
+  } else {
+    after = stage.page === stage.pages ? '最後一頁' : '下一頁續讀';
+  }
+  $('stageNext').textContent = current ? after : '等待分段';
   $('stageFinish').hidden = kind !== 'utmost' || stage.page !== stage.pages;
 }
 

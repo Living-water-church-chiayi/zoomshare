@@ -52,7 +52,6 @@ scripturePage.verses.forEach((verse, index) => {
   verse.readerIndex = readerIndex;
   verse.readerCount = 4;
   verse.segmentLabel = readerIndex === 3 ? '11–16 節' : '17–22 節';
-  verse.readerLabel = `第 ${readerIndex} 位・${verse.segmentLabel}`;
   verse.startsReaderSegment = index === 2;
 });
 
@@ -690,6 +689,9 @@ function coverMeasurementScript() {
     settings.classList.add('hidden');
     settingsBackdrop.classList.add('hidden');
     const withBackground = {
+      photo: getComputedStyle(document.getElementById('bgImage')).backgroundSize,
+      anchor: getComputedStyle(document.getElementById('bgImage')).backgroundPosition,
+      blur: !!document.getElementById('bgBlur'),
       // Measure only glyph runs: the flex column itself spans the full canvas.
       titleBounds: ['dateText', 'title1', 'title2', 'title3'].map(id => {
         const range = document.createRange();
@@ -750,8 +752,11 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   const label = `cover at ${expectedViewport.width}x${expectedViewport.height}`;
   assert.deepEqual(metrics.viewport, expectedViewport, `${label}: unexpected viewport`);
   const visual = metrics.withBackground;
+  assert.equal(visual.photo, 'cover');
+  assert.equal(visual.anchor, '50% 0%');
+  assert.equal(visual.blur, false);
   for (const rect of visual.titleBounds) {
-    assert.ok(rect.top >= expectedViewport.height * .2, `${label}: title covers the photo's top inscription`);
+    assert.ok(rect.top >= expectedViewport.height * .23, `${label}: title covers the photo's top inscription`);
     assert.ok(rect.right <= expectedViewport.width * .56, `${label}: title reaches the photo's subject`);
   }
   assert.ok(visual.titleStrokeWidth >= 0.5 && visual.titleStrokeWidth <= 1.1, `${label}: title outline is not thin`);
@@ -881,8 +886,8 @@ function verifyMetrics(metrics, fixture, expectedViewport) {
     assert.equal(metrics.continuationCount, 1, `${label}: expected one continuation label`);
     assert.equal(metrics.continuationText, '續', `${label}: incorrect continuation label`);
     assert.deepEqual(metrics.scriptureReaderTexts, [
-      '第 3 位・11–16 節（續）',
-      '第 4 位・17–22 節'
+      '11–16 節（續）',
+      '17–22 節'
     ], `${label}: reader handoff markers changed`);
     assert.deepEqual(metrics.chapterLabels, ['第 6 章'], `${label}: cross-chapter divider is incorrect`);
     assert.ok(metrics.content.scrollHeight <= metrics.content.clientHeight + 2, `${label}: scripture fixture overflows vertically`);
@@ -1062,18 +1067,18 @@ async function run() {
       assert.ok(pages.length > 6 && !pages.some(page => page.overflow), '手冊應分頁且不超出投影範圍');
       assert.equal(pages.map(page => page.text).join(''), entry.sections.map(s => s.text).join('').replace(/\n/g, '').repeat(2));
       assert.deepEqual([...new Set(pages.flatMap(page => page.numbers))], [1,2,3,4,5,6,7,8]);
-      assert.equal(pages[0].readers[0], '第 1 位・第 1 段');
-      assert.equal(pages[1].readers[0], '第 1 位・第 1 段（續）');
+      assert.equal(pages[0].readers[0], '第 1 段');
+      assert.equal(pages[1].readers[0], '第 1 段（續）');
       assert.deepEqual(pages.flatMap(page => page.readers).filter(label => !label.includes('續')),
         require('../src/assignment-shared').manualParagraphSegments(
           data.entries.map(e => e.sections[0].text).join('\n\n')
-        ).map(segment => segment.readerLabel));
+        ).map(segment => segment.label));
       const shortEntry = { ...entry, sections: [{ name: '正文', text: '前文引述經文。\n\n第一行\n第二行\n第三行', scripture: [[[2,6]], []] }] };
       const shortPages = await window.webContents.executeJavaScript(
         'window.__readingLayoutHarness.paginateMaterial(' + JSON.stringify({ entries: [shortEntry] }) + ')', true);
       assert.deepEqual(shortPages.map(page => page.verse), [entry.verse]);
       assert.deepEqual(shortPages[0].numbers, [1,2]);
-      assert.deepEqual(shortPages[0].readers, ['第 1 位・第 1 段', '第 2 位・第 2 段']);
+      assert.deepEqual(shortPages[0].readers, ['第 1 段', '第 2 段']);
       assert.deepEqual(pages.filter(page => page.verse).map(page => page.verse), [entry.verse, entry.verse]);
       const detail = await window.webContents.executeJavaScript(`(() => {
         const text = getComputedStyle(document.querySelector('.manual-sheet .utmost-paragraph'));

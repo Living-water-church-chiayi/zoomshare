@@ -168,7 +168,7 @@ async function run() {
   assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
   assert.deepEqual(await window.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent)"
-  ), ['第 1 位・第 1–2 段','第 2 位・第 3 段','第 3 位・第 4 段','第 4 位・第 5 段']);
+  ), ['第 1–2 段','第 3 段','第 4 段','第 5 段']);
   assert.deepEqual(await window.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('#utmostAssignments .assignment-amount'), el => el.textContent)"
   ), ['2 字','6 字','1 字','1 字']);
@@ -186,8 +186,8 @@ async function run() {
     cards: $('utmostAssignments').textContent
   })`);
   assert.equal(handoff.summary, '共 2 段・2 人朗讀');
-  assert.deepEqual(handoff.badges, ['第 1 位','第 2 位']);
-  assert.deepEqual(handoff.labels, ['第 1 位・第 1 段上半','第 2 位・第 1 段下半至第 2 段']);
+  assert.deepEqual(handoff.badges, []);
+  assert.deepEqual(handoff.labels, ['第 1 段上半','第 1 段下半至第 2 段']);
   assert.equal(handoff.book, '《竭誠獻上》');
   assert.ok(handoff.unitHidden);
   assert.doesNotMatch(handoff.cards, /甲|乙|短句|讀到/);
@@ -313,10 +313,11 @@ async function run() {
     const fits = ['1', '1.12', '1.24'].map(scale => {
       $('hostSize').value = scale;
       $('hostSize').dispatchEvent(new Event('change'));
-      const range = rect('.reader-scope');
+      const bounds = document.createRange();
+      bounds.selectNodeContents(card.querySelector('.reader-scope'));
       return {
         width: innerWidth, text: card.firstChild.textContent,
-        dy: Math.abs(rect('.reader-ordinal').top - range.top), gap: rect('.clear-assignment').left - range.right
+        rows: bounds.getClientRects().length, gap: rect('.clear-assignment').left - bounds.getBoundingClientRect().right
       };
     });
     $('hostSize').value = '1';
@@ -327,7 +328,8 @@ async function run() {
   })()`);
   for (const item of fitsNarrowCard) {
     assert.equal(item.width, 320);
-    assert.ok(item.dy < 7 && item.gap >= 0, `Narrow paragraph range wraps or collides with clear: ${JSON.stringify(item)}`);
+    assert.equal(item.text, '第 1–2 段');
+    assert.ok(item.rows === 1 && item.gap >= 0, `Narrow paragraph range wraps or collides with clear: ${JSON.stringify(item)}`);
   }
   window.setContentSize(340, 460);
   await new Promise(resolve => setTimeout(resolve, 350));
@@ -368,6 +370,9 @@ async function run() {
     date: today, step: 'scripture', locked: today, page: 1, pages: 2, readers: [1,2], paragraphs: [],
     video: '已備妥', scripture: '約翰一書 1:1–2:6', material: '竭誠獻上', stale: [], warnings: []
   };
+  window.webContents.send('stage:state', { ...stage, readers: [1], nextReader: 1 });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await evaluate("$('stageNext').textContent"), '下一頁續讀');
   window.webContents.send('stage:state', stage);
   await new Promise(resolve => setTimeout(resolve, 80));
   const results = await window.webContents.executeJavaScript(`(() => {
@@ -391,7 +396,9 @@ async function run() {
     $('hostSize').dispatchEvent(new Event('change'));
     return result;
   })()`);
-  assert.deepEqual(results,[1, 2, pools.scripture.length, 'true', '第 2 位 林平安', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.deepEqual(results,[1, 2, pools.scripture.length, 'true', await evaluate("currentScriptureSegments[1].label") + ' 林平安', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.doesNotMatch(await evaluate(`$('consoleView').textContent + Array.from(document.querySelectorAll('[title],[aria-label]'),
+    el => el.title + el.getAttribute('aria-label')).join(' ')`), /(?:第\s*)?[一二三四0-9]\s*位|下一位/);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
   const consumedKeys = await window.webContents.executeJavaScript(`(() => {
     const results = [];

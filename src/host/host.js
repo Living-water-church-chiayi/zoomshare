@@ -287,19 +287,8 @@ function renderAssignmentCards(kind, segments, derived) {
     if (segment.active === false) card.classList.add('reserve');
 
     const range = document.createElement('span');
-    if (segment.readerLabel) {
-      const badge = document.createElement('span');
-      badge.className = 'reader-ordinal';
-      badge.textContent = segment.readerLabel.split('・')[0];
-      const scope = document.createElement('span');
-      scope.className = 'reader-scope';
-      for (const part of ('・' + segment.label).split(/(?=至)/)) {
-        const phrase = document.createElement('span');
-        phrase.textContent = part;
-        scope.appendChild(phrase);
-      }
-      range.append(badge, scope);
-    } else range.textContent = segment.label;
+    range.className = 'reader-scope';
+    range.textContent = segment.label;
     const name = document.createElement('strong');
     name.textContent = member ? member.name : index === activeSlots[kind] ? '請選同工' : '待安排';
     const details = document.createElement('small');
@@ -307,7 +296,7 @@ function renderAssignmentCards(kind, segments, derived) {
     else if (member) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
     else details.textContent = '';
     card.append(range, name);
-    if (segment.readerLabel) {
+    if (Number.isFinite(segment.characters)) {
       const amount = document.createElement('span');
       amount.className = 'assignment-amount';
       amount.textContent = `${segment.characters} 字`;
@@ -335,7 +324,7 @@ function renderEligibleList(kind, derived) {
   container.replaceChildren();
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
-  target.textContent = `安排 ${segment.readerLabel || segment.label}`;
+  target.textContent = `安排 ${segment.label}`;
   const candidates = eligibleCandidates(kind, derived);
   if (!candidates.length) {
     const empty = document.createElement('div');
@@ -370,7 +359,7 @@ function renderEligibleList(kind, derived) {
       const status = document.createElement('span');
       status.className = 'reader-info';
       status.textContent = `已安排・本週閱讀 ${stats.totalCount} 次`;
-      details.append(`第 ${assignedIndex + 1} 位`, status);
+      details.append(segments[assignedIndex]?.label || '已安排', status);
     } else details.textContent = stats.readYesterday ? '昨天已讀' : `本週 ${stats.totalCount} 次`;
     button.title = `${member.name} · 本週閱讀 ${stats.totalCount} 次`;
     button.append(name, details);

@@ -94,14 +94,12 @@ button, input, select, textarea, a { -webkit-app-region: no-drag; }
 /* Windows 不會把檔案 drop 事件送進原生視窗拖曳區域。封面整體保持
    no-drag，改由 renderer 手動拖動，避免原生拖動路徑造成尺寸漂移。 */
 body.plat-win .canvas { -webkit-app-region: no-drag; }
-/* The uncropped photo covers the blurred padding. No tint over the bird. */
-.bg-blur { position: absolute; inset: -5%; background: center / cover; filter: blur(2cqw); }
-.no-background .bg-blur { display: none; }
+/* Native cover preserves the aspect ratio through every window resize. */
 .bg-image {
   position: absolute;
   inset: 0;
-  background-size: contain;
-  background-position: center;
+  background-size: cover;
+  background-position: center top;
   background-repeat: no-repeat;
 }
 .canvas.no-background .overlay-top {
@@ -170,11 +168,21 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 .title2 { font-size: 5.6cqw; margin-top: .7cqh; }
 .title3 { font-size: 4.6cqw; margin-top: .7cqh; }
 /* Keep the photograph's verse across the top and its subject at right clear. */
-.canvas:not(.no-background) .overlay-top { top: 23.5cqh; }
+.canvas:not(.no-background) .overlay-top { top: 26.3cqh; }
 .canvas:not(.no-background) .title1 { font-size: 4.9cqw; }
 .canvas:not(.no-background) .title2 { font-size: 4.05cqw; }
 .canvas:not(.no-background) .title3 { font-size: 3.5cqw; }
 .canvas:not(.no-background) .date { border-radius: .19em; }
+.canvas:not(.no-background) .overlay-bottom {
+  bottom: 2.7cqh;
+  padding: 1.1cqh 1.4cqw;
+}
+@media (min-aspect-ratio: 3/2) {
+  .canvas:not(.no-background) .overlay-bottom { left: 8cqw; }
+}
+.canvas:not(.no-background) .reading { font-size: 2.7cqw; }
+.canvas:not(.no-background) .scripture-label { font-size: 1.9cqw; }
+body:has(.toolbar.show, .toolbar :focus-visible) .canvas:not(.no-background) .overlay-bottom { bottom: 17cqh; }
 .scripture-label {
   font-family: var(--ui);
   font-size: 2.2cqw;
@@ -610,26 +618,6 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
   line-height: 1.22;
   letter-spacing: -.015em;
   overflow-wrap: anywhere;
-}
-.reader-cue {
-  display: flex;
-  align-items: center;
-  background: #e1f3f1;
-  color: #084e50;
-  font: 800 calc(1.84cqh * var(--utmost-scale))/1.25 var(--ui);
-  font-variant-numeric: tabular-nums;
-  border-radius: .32em;
-  padding-right: .55em;
-  overflow-wrap: anywhere;
-}
-.reader-ordinal {
-  flex: none;
-  white-space: nowrap;
-  padding: .1em .5em;
-  border-radius: .32em;
-  background: #005959;
-  color: white;
-  font-weight: 900;
 }
 .utmost-verse-card {
   margin-bottom: calc(.88cqh * var(--utmost-scale));
@@ -1470,7 +1458,7 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
   padding: 0;
 }
 .manual-sheet .scripture-reader::after { content: none; }
-.manual-sheet .reader-ordinal { padding: .2em .7em; }
+.manual-sheet .utmost-paragraph::before { content: none; }
 .manual-sheet .utmost-paragraph + .scripture-reader { margin-top: 1.1cqh; }
 .manual-sheet .utmost-paragraph { text-indent: 2em; padding-left: 3.2cqh; }
 .manual-sheet .utmost-paragraph::before { text-indent: 0; color: var(--material-accent); }
@@ -1707,7 +1695,7 @@ fieldset > .settings-row, :is(#settingsDaily, #settingsGeneral) .settings-disclo
 .settings-column { min-width: 0; display: grid; gap: 36px; }
 .settings-column > fieldset:first-child { min-height: 215px; }
 .photo-setting { display: flex; align-items: center; gap: 16px; }
-#photoPreview { width: 50%; aspect-ratio: 16/9; border-radius: 8px; background: radial-gradient(at top left, #fce1cd, #fffaf2) center / contain no-repeat; background-color: #fff6ed; }
+#photoPreview { width: 50%; aspect-ratio: 16/9; border-radius: 8px; background: radial-gradient(at top left, #fce1cd, #fffaf2) center top / cover no-repeat; background-color: #fff6ed; }
 .settings #btnPickImage { margin-top: 6px; }
 #settingsGeneral .short-actions { margin-top: 12px; }
 @media (max-width: 1130px) {

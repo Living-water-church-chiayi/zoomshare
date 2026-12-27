@@ -276,12 +276,57 @@ function applyCover(backgroundUrl) {
   if (backgroundUrl !== null && backgroundUrl !== undefined) setBackground(backgroundUrl);
 }
 
+// Only trim thin, neutral screenshot borders. A plain edge wider than the
+// limit belongs to the picture. Keep the original file and its colors intact.
+function photoBorderInsets(image) {
+  const { naturalWidth: w, naturalHeight: h } = image;
+  const strip = document.createElement('canvas');
+  const ctx = strip.getContext('2d', { willReadFrequently: true });
+  function edge(vertical, reverse) {
+    const length = vertical ? w : h;
+    const depth = Math.min(20, Math.floor(length * .015) + 1);
+    strip.width = vertical ? depth : 48;
+    strip.height = vertical ? 48 : depth;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, vertical && reverse ? w - depth : 0, !vertical && reverse ? h - depth : 0,
+      vertical ? depth : w, vertical ? h : depth, 0, 0, strip.width, strip.height);
+    const { data } = ctx.getImageData(0, 0, strip.width, strip.height);
+    for (let n = 0; n < depth; n++) {
+      const pos = reverse ? depth - n - 1 : n;
+      let neutral = 0;
+      for (let i = 0; i < 48; i++) {
+        const index = 4 * (vertical ? i * depth + pos : pos * 48 + i);
+        const lo = Math.min(data[index], data[index + 1], data[index + 2]);
+        const hi = Math.max(data[index], data[index + 1], data[index + 2]);
+        if (data[index + 3] === 0 || (lo >= 120 && hi - lo <= 5)) neutral++;
+      }
+      // A caption can interrupt the edge. Allow one source pixel for antialiasing.
+      if (neutral < 36) return n ? n + 1 : 0;
+    }
+    return 0;
+  }
+  const top = edge(false, false), right = edge(true, true), bottom = edge(false, true), left = edge(true, false);
+  if (!(top || right || bottom || left)) return '';
+  // One source pixel, scaled to whichever dimension fills the canvas.
+  const px = `max(${100 / (w - left - right)}cqw, ${100 / (h - top - bottom)}cqh)`;
+  return [top, right, bottom, left].map(n => `calc(-${n} * ${px})`).join(' ');
+}
+
 function setBackground(url) {
   const hasBackground = !!url;
   const image = hasBackground ? `url("${url}")` : 'none';
   $('canvas').classList.toggle('no-background', !hasBackground);
-  $('bgImage').style.backgroundImage = image;
-  $('bgBlur').style.backgroundImage = image;
+  const layer = $('bgImage');
+  layer.style.backgroundImage = image;
+  layer.style.inset = '';
+  if (hasBackground) {
+    const source = new Image();
+    const current = layer.style.backgroundImage;
+    source.src = url;
+    source.decode().then(() => {
+      if (layer.style.backgroundImage === current) layer.style.inset = photoBorderInsets(source);
+    }).catch(() => { /* Native cover remains available for unreadable edge pixels. */ });
+  }
   $('photoPreview').style.backgroundImage = hasBackground ? image : '';
   $('photoStatus').textContent = hasBackground ? '已選擇封面照片' : '尚未選擇照片';
   $('btnPickImage').textContent = hasBackground ? '更換照片' : '選擇照片';
@@ -798,7 +843,6 @@ function readWorshipTime(prefix) {
 }
 
 function fillSettings() {
-  cfg.fillMode = 'blur';
   $('preparationTime').value = cfg.preparationTime || '10:00';
   $('pinToolbar').checked = !!cfg.pinToolbar;
   $('dateAuto').checked = !!cfg.dateAuto;
@@ -871,7 +915,6 @@ function collectSongSettings() {
 
 function collectSettings() {
   collectSongSettings();
-  cfg.fillMode = 'blur';
   cfg.dateAuto = $('dateAuto').checked;
   cfg.dateManual = `${+$('dateMonth').value}/${+$('dateDay').value}`;
   cfg.readingExtra = $('inReading').value;
@@ -1246,7 +1289,6 @@ function toggleMusicPlayPause() {
 function setFlowVisible(visible) {
   if (!visible) hideFlowFooterImmediately();
   $('flowScreen').classList.toggle('hidden', !visible);
-  $('bgBlur').classList.toggle('hidden', visible);
   $('bgImage').classList.toggle('hidden', visible);
   document.querySelector('.overlay-top').classList.toggle('hidden', visible);
   document.querySelector('.overlay-bottom').classList.toggle('hidden', visible);
@@ -1559,7 +1601,7 @@ function createScripturePageElement(page) {
       const continuesReader = verseIndex === 0 && (!verse.startsReaderSegment || verse.continuation);
       const reader = document.createElement('div');
       reader.className = `scripture-reader${continuesReader ? ' is-continuation' : ''}`;
-      reader.textContent = `${verse.readerLabel}${continuesReader ? '（續）' : ''}`;
+      reader.textContent = `${verse.segmentLabel}${continuesReader ? '（續）' : ''}`;
       root.appendChild(reader);
     }
     renderedReader = verse.readerIndex || renderedReader;
@@ -1635,7 +1677,7 @@ function buildMaterialPages(data) {
     const page = createUtmostPage(data);
     if (data.ok && data.body && (!data.label || plainBookTitle(data.label) === '竭誠獻上')) {
       const readers = window.AssignmentShared.utmostReadingSegments(data.body).filter(reader => reader.active);
-      if (readers.length > 1) page.readers = readers.map(reader => reader.readerLabel);
+      if (readers.length > 1) page.hasHandoffs = true;
       page.stops = readers
         .filter(reader => reader.ending)
         .map(reader => ({ paragraph: reader.endParagraph, end: reader.stopOffset,
@@ -1724,21 +1766,9 @@ function buildMaterialPages(data) {
 }
 
 function createUtmostPageElement(page) {
-  function readerCue(label, continued = false) {
-    const row = document.createElement('div');
-    row.className = 'reader-cue';
-    const [ordinal, range] = label.split('・');
-    const badge = document.createElement('span');
-    badge.className = 'reader-ordinal';
-    badge.textContent = ordinal;
-    const scope = document.createElement('span');
-    scope.textContent = '・' + range + (continued ? '（續）' : '');
-    row.append(badge, scope);
-    return row;
-  }
   const sheet = document.createElement('article');
   sheet.className = page.section ? 'utmost-sheet material-sheet' : 'utmost-sheet';
-  if (page.readers && !page.section) sheet.classList.add('devotional-sheet');
+  if (page.hasHandoffs && !page.section) sheet.classList.add('devotional-sheet');
   if (page.manual) sheet.classList.add('manual-sheet');
   const regularScale = Number.isFinite(page.regularScale) ? Math.max(UTMOST_MIN_REGULAR_SCALE, Math.min(1, page.regularScale)) : 1;
   const extremeScale = Number.isFinite(page.extremeScale) ? Math.max(0.0001, Math.min(1, page.extremeScale)) : 1;
@@ -1821,8 +1851,9 @@ function createUtmostPageElement(page) {
       const reader = format.reader;
       if (reader && (index === 0 || page.numbers[index] === reader.startParagraph)) {
         const continued = format.offset > 0 || page.numbers[index] !== reader.startParagraph;
-        const marker = readerCue(reader.readerLabel, continued);
-        marker.classList.add('scripture-reader');
+        const marker = document.createElement('div');
+        marker.className = 'scripture-reader';
+        marker.textContent = reader.label + (continued ? '（續）' : '');
         if (continued) marker.classList.add('is-continuation');
         body.appendChild(marker);
       }
@@ -1988,7 +2019,6 @@ function buildScripturePagesByFit(verses, fits = scripturePageFits, segments = [
           readerIndex: segmentIndex + 1,
           readerCount,
           segmentLabel: segment.label,
-          readerLabel: `第 ${segmentIndex + 1} 位・${segment.label}`,
           startsReaderSegment: compareLocation(verse, segment.start) === 0
         };
       })
@@ -2021,7 +2051,7 @@ function buildScripturePagesByFit(verses, fits = scripturePageFits, segments = [
         readerIndex: verse.readerIndex,
         verseKey: verse.key,
         continuation,
-        label: `${verse.readerLabel}${continuation ? '（續）' : ''}`
+        label: `${verse.segmentLabel}${continuation ? '（續）' : ''}`
       });
       previousReader = verse.readerIndex;
     });
@@ -4168,7 +4198,7 @@ async function init() {
   setupSession();
   setupCoverUpdates();
   window.api.onDevotional?.(receiveDevotional);
-  cfg.fillMode = 'blur';
+  cfg.fillMode = 'cover';
   const scriptureConfigChanged = normalizeScriptureConfig();
   applyCover(backgroundUrl);
   if (scriptureConfigChanged) {

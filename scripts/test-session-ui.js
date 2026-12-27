@@ -80,6 +80,37 @@ async function run() {
   }
   await window.loadFile(path.resolve(__dirname, '../src/renderer/index.html'));
   await until('!!cachedUtmost?.ok && !!cachedBible?.ok');
+  // Only a real, thin screenshot rim should trigger overscan. Replacing the
+  // image must also clear an earlier inset, even if decoding finishes late.
+  assert.deepEqual(await js(`(async () => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const results = [];
+    for (const width of [1560, 1600, 1640]) {
+      canvas.width = width;
+      canvas.height = 900;
+      ctx.fillStyle = '#679c38';
+      ctx.fillRect(0, 0, width, 900);
+      const clean = canvas.toDataURL();
+      const image = new Image();
+      image.src = clean;
+      await image.decode();
+      const clear = photoBorderInsets(image) === '';
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, width, 4);
+      const framed = canvas.toDataURL();
+      image.src = framed;
+      await image.decode();
+      const inset = photoBorderInsets(image);
+      setBackground(framed);
+      setBackground(clean);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      results.push(clear && inset.startsWith('calc(-5 *') && !$('bgImage').style.inset &&
+        getComputedStyle($('bgImage')).backgroundSize === 'cover');
+    }
+    setBackground('');
+    return results;
+  })()`), [true, true, true]);
   const preview = async name => {
     if (!process.env.UPDATE_PREVIEW) return;
     await wait(260);
@@ -250,7 +281,7 @@ async function run() {
   await js("cfg.scheduleEnabled=false;applyCover(null)");
   assert.deepEqual(await lines(),[await js('formatRef()'),'《竭誠獻上》']);
   assert.deepEqual(await js(`(() => {
-    const page = createUtmostPageElement({ label:'《竭誠獻上》', title:'《竭誠獻上》', readers:['第 1 位・第 1 段'] });
+    const page = createUtmostPageElement({ label:'《竭誠獻上》', title:'《竭誠獻上》', hasHandoffs:true });
     return [page.querySelector('.utmost-heading').textContent, $('refPreview').textContent, $('coverDateValue').textContent];
   })()`), ['《竭誠獻上》',await js('formatRef()'),'12/29']);
   await example('reading');

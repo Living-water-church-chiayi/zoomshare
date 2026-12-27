@@ -109,8 +109,8 @@ test('manual balances reading length across consecutive ranges without counting 
   const body = lengths.map(n => '文'.repeat(n) + '。').join('\n\n');
   const segments = manualParagraphSegments(body);
   assert.deepEqual(segments.map(s => s.characters), [150,148,202,229]);
-  assert.deepEqual(segments.map(s => s.readerLabel), [
-    '第 1 位・第 1–3 段','第 2 位・第 4 段','第 3 位・第 5–8 段','第 4 位・第 9–11 段'
+  assert.deepEqual(segments.map(s => s.label), [
+    '第 1–3 段','第 4 段','第 5–8 段','第 9–11 段'
   ]);
   assert.deepEqual(utmostParagraphSegments(body).map(s => s.count), [3,3,3,2]);
   assert.ok(manualParagraphSegments('').every(s => !s.active));

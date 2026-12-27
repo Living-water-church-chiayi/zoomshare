@@ -67,28 +67,12 @@ input::placeholder { color: var(--muted); }
 .assignment-card > small { color: var(--muted); font-size: calc(9px * var(--host-display-scale, 1)); line-height: 1.35; }
 .assignment-card.offline { border-color: #e8aaa7; background: var(--red-soft); }
 .assignment-card.offline > strong { color: var(--red); }
-.assignment-card:has(.reader-ordinal) > span {
-  display: flex;
-  flex-wrap: wrap;
-  row-gap: .25em;
-  align-items: center;
-  font-size: max(11px, calc(13px * var(--host-display-scale, 1)));
+.assignment-card > .reader-scope {
+  min-width: 0;
   line-height: 1.4;
-  color: var(--primary);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   text-wrap: balance;
-}
-.reader-scope { min-width: 0; }
-.reader-scope > span { display: inline-block; max-width: 100%; }
-.reader-ordinal {
-  flex: none;
-  white-space: nowrap;
-  background: var(--primary);
-  color: white;
-  border-radius: .32em;
-  padding: .15em .48em;
-  font-weight: 900;
 }
 .assignment-card > strong:has(.assignment-amount) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4em; overflow-wrap: anywhere; }
 .assignment-amount { margin-left: auto; color: var(--muted); font-size: calc(11px * var(--host-display-scale, 1)); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -269,6 +253,8 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .host-worship-countdown strong, .stage-reader, #stageReopen, #orderSummary, #pickHint { font-size: var(--body); }
 .host-worship-countdown small { font-size: var(--note); opacity: 1; }
 .stage-reader button { flex-grow: 1; }
+#stageChoices:has(:nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#stageChoices button { overflow-wrap: anywhere; text-wrap: balance; }
 .meeting-details { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; border-bottom: 1px solid var(--line); }
 .meeting-details > details, .meeting-details #prep { margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0; }
 .meeting-details > details[open] { grid-column: 1 / -1; padding-bottom: 8px; }
@@ -319,8 +305,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 @media (max-width: 359px) {
   .assignment-card { padding-inline: 6px; }
   .assignment-card:has(.clear-assignment) > span { padding-right: 30px; }
-  .reader-ordinal, .reader-scope { word-spacing: -.18em; }
-  .reader-ordinal { padding-inline: .25em; }
+  .reader-scope { word-spacing: -.08em; }
   .clear-assignment { right: 1px; padding-inline: 3px; }
 }
 .eligible-group { margin-top: 15px; }

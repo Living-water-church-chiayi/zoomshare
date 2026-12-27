@@ -87,7 +87,7 @@ const DEFAULT_CONFIG = {
   dateAuto: true,
   dateManual: '',
   backgroundFile: '',
-  fillMode: 'blur',
+  fillMode: 'cover',
   musicUrl: '',
   worshipUrl: '',
   worshipTitle: '',

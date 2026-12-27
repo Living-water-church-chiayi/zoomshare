@@ -209,7 +209,7 @@
       const stop = cursor < parts.length ? Array.from(texts.at(-1).trimEnd()).slice(-8).join('')
         .replace(/^.*[。！？；，,;](?=.{2,}$)/u, '') : '';
       slots[index] = {
-        active: true, label, readerLabel: `第 ${index + 1} 位・${label}`,
+        active: true, label,
         startParagraph, endParagraph, count: texts.length, texts,
         characters: readingLength(texts.join('')), opening: openingCue(texts[0]),
         ending: stop,
@@ -243,7 +243,6 @@
       if (weights) {
         extra.opening = openingCue(paragraphs[startParagraph - 1]);
         extra.characters = weights.slice(startParagraph - 1, endParagraph).reduce((sum, value) => sum + value, 0);
-        extra.readerLabel = `第 ${index + 1} 位・${label}`;
       }
       segments.push({
         label, ...extra,

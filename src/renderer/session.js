@@ -123,12 +123,15 @@ function sendStage(step = flowStep) {
   const date = appDateKey();
   const reading = isReadingFlowStep(step) && flowStep === step && flowPages[flowPageIndex]?.type === step;
   const page = reading && flowPages[flowPageIndex];
+  const nextPage = reading && flowPages[flowPageIndex + 1];
   const material = cachedUtmostDateKey === date && cachedUtmost;
   const bible = cachedBibleKey === readingKey('scripture') && cachedBible;
   const stage = {
     step, date, locked: liveDate, preparationTime: cfg.preparationTime,
     page: reading ? flowPageIndex + 1 : 0, pages: reading ? flowPages.length : 0,
     readers: page?.readerMarkers?.map(item => item.readerIndex) || [],
+    nextReader: nextPage?.readerMarkers?.[0]?.readerIndex,
+    nextParagraph: nextPage?.numbers?.[0],
     paragraphs: page?.numbers || [], recover: step === 'cover' && recoverDate === date,
     video: activeMediaReady, scripture: scriptureIsCurrent() && bible?.ok ? formatRef() : '',
     material: material?.ok ? [material.label, material.title].filter(Boolean).join('・') : '',

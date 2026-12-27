@@ -2894,7 +2894,7 @@ test('parses scripture verses across chapter boundaries without losing chapter i
   const pages = plain(buildScripturePagesByFit(fullPassage, () => true, segments));
   assert.deepEqual(
     pages.flatMap((page) => page.readerMarkers.map((marker) => marker.label)),
-    ['第 1 位・9:23–28', '第 2 位・10:1–6', '第 3 位・10:7–12', '第 4 位・10:13–18']
+    ['9:23–28', '10:1–6', '10:7–12', '10:13–18']
   );
 });
 
@@ -2981,12 +2981,12 @@ test('keeps reader assignments visible without forcing extra reader-boundary pag
     [16, 17, 18, 19, 20],
     [21, 22]
   ]);
-  assert.deepEqual(pages[2].readerMarkers.map((marker) => marker.label), ['第 3 位・11–16 節']);
+  assert.deepEqual(pages[2].readerMarkers.map((marker) => marker.label), ['11–16 節']);
   assert.deepEqual(pages[3].readerMarkers.map((marker) => marker.label), [
-    '第 3 位・11–16 節（續）',
-    '第 4 位・17–22 節'
+    '11–16 節（續）',
+    '17–22 節'
   ]);
-  assert.deepEqual(pages[4].readerMarkers.map((marker) => marker.label), ['第 4 位・17–22 節（續）']);
+  assert.deepEqual(pages[4].readerMarkers.map((marker) => marker.label), ['17–22 節（續）']);
   assert.equal(pages[3].verses[0].readerIndex, 3);
   assert.equal(pages[3].verses[1].readerIndex, 4);
   assert.equal(pages.length, 5, 'reader boundaries must not create extra visual pages');
@@ -3007,10 +3007,10 @@ test('uses full chapter references when a reader segment itself crosses chapters
   const pages = plain(buildScripturePagesByFit(input, pageFits, segments));
 
   assert.deepEqual(segments.map((segment) => segment.label), ['1:30–2:1', '2:2–5']);
-  assert.deepEqual(pages[0].readerMarkers.map((marker) => marker.label), ['第 1 位・1:30–2:1']);
+  assert.deepEqual(pages[0].readerMarkers.map((marker) => marker.label), ['1:30–2:1']);
   assert.deepEqual(pages[1].readerMarkers.map((marker) => marker.label), [
-    '第 1 位・1:30–2:1（續）',
-    '第 2 位・2:2–5'
+    '1:30–2:1（續）',
+    '2:2–5'
   ]);
 });
 
@@ -3043,8 +3043,8 @@ test('marks an oversized verse as continuing within the same reader segment', ()
   const pages = plain(functions.buildScripturePagesByFit([verse], fits, segments));
 
   assert.ok(pages.length > 1);
-  assert.deepEqual(pages[0].readerMarkers.map((marker) => marker.label), ['第 1 位・1–1 節']);
-  assert.deepEqual(pages[1].readerMarkers.map((marker) => marker.label), ['第 1 位・1–1 節（續）']);
+  assert.deepEqual(pages[0].readerMarkers.map((marker) => marker.label), ['1–1 節']);
+  assert.deepEqual(pages[1].readerMarkers.map((marker) => marker.label), ['1–1 節（續）']);
   assert.equal(pages.flatMap((page) => page.verses).map((part) => part.text).join(''), verse.text);
 });
 
