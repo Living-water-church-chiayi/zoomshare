@@ -99,7 +99,8 @@ function setupConsole() {
 function renderPreparation(stage) {
   const state = currentState;
   const day = taipeiDateKey();
-  $('hostDay').textContent = (stage?.locked ? '聚會中 ' : DevotionalDate.dateParts().preparingTomorrow ? '預備明天 ' : '今天 ') + day;
+  const label = DevotionalDate.dayLabel();
+  $('hostDay').textContent = (stage?.locked ? '聚會中 ' : label === '今天' ? '今天 ' : '預備' + label + ' ') + day;
   if (!stage || stage.date !== day) {
     $('prepSummary').textContent = '等待更新 ' + day + ' 的內容';
     $('prepList').replaceChildren();

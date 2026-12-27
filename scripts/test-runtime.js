@@ -109,6 +109,8 @@ function loadFunctions(source, names, globals = {}) {
     handleMediaProgress() {},
     renderWorshipTimeline() {},
     publishWorshipPlayback() {},
+    songDay: '', appDateKey: () => '', editorSong: () => context.cfg, songForDay: () => context.cfg,
+    saveSongDraft() {}, syncSongDay() {},
     ...globals
   });
   const declarations = names.map((name) => extractFunction(source, name)).join('\n');
@@ -4351,6 +4353,33 @@ test('migrates the active legacy worship source and title without reviving the r
   assert.equal(saved.worshipFadeOutSeconds, 1);
   assert.ok(!('useWorshipPreset' in saved));
   assert.ok(!('customWorshipPresets' in saved));
+});
+
+test('daily worship slots round-trip through the real config file independently from the default and Monday progress', async () => {
+  const fsp = fs.promises;
+  const dir = await fsp.mkdtemp(path.join(require('node:os').tmpdir(), 'course-settings-'));
+  const defaults = vm.runInNewContext(mainSource.match(/const DEFAULT_CONFIG = \{[\s\S]*?\n\};/)[0] + '\nDEFAULT_CONFIG');
+  function fresh() {
+    return loadFunctions(mainSource, ['isPlainObject', 'boundedString', 'boundedInteger', 'isSafeBackgroundFileName',
+      'sanitizeMediaTitle', 'sanitizeConfig', 'readConfigFile', 'readConfig', 'queueConfigChange', 'writeConfigFile',
+      'replaceFileSafely', 'writeConfig'], {
+      fsp, path, process, Buffer, setTimeout, configWriteQueue:null, pendingSettings:null,
+      DEFAULT_CONFIG:defaults, BACKGROUND_EXTENSIONS:new Set(['.png']), BIBLE_GATEWAY_BOOKS:{'提摩太前書':'1+Timothy'},
+      normalizeMediaRequest:url=>({url}), USER_DATA:()=>dir, CONFIG_PATH:()=>path.join(dir,'config.json'), sendHostScriptureConfig() {}
+    });
+  }
+  try {
+    const song = { worshipUrl:'https://youtu.be/aaaaaaaaaaa', worshipTitleUrl:'https://youtu.be/aaaaaaaaaaa',
+      worshipTitle:'預設', worshipStartSeconds:1, worshipEndSeconds:90, worshipFadeInSeconds:1, worshipFadeOutSeconds:2 };
+    const tue = { ...song, worshipTitle:'週二', worshipStartSeconds:12, worshipEndSeconds:192 };
+    const wed = { ...song, worshipTitle:'週三', worshipStartSeconds:23, worshipEndSeconds:205 };
+    await fresh().writeConfig({ ...song, scriptureDateKey:'2026-12-28', worshipByDate:{
+      '2026-12-29':tue, '2026-12-30':wed, '2026-12-28':tue, '2027-02-31':wed, other:{} } });
+    const loaded = await fresh().readConfig();
+    assert.deepEqual(plain(loaded.worshipByDate),{'2026-12-29':tue,'2026-12-30':wed});
+    assert.equal(loaded.scriptureDateKey,'2026-12-28');
+    for (const key of Object.keys(song)) assert.equal(loaded[key],song[key]);
+  } finally { await fsp.rm(dir,{recursive:true,force:true}); }
 });
 
 test('host reading arrows only forward from the host renderer without moving focus', () => {

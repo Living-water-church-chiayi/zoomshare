@@ -5,6 +5,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
+const { createHash } = require('node:crypto');
 const WebSocket = require('ws');
 const DevotionalDate = require('./devotional-date');
 const { normalizeAssignment } = require('./assignment-shared');
@@ -163,10 +164,76 @@ async function writePrivateJson(filePath, value) {
   }
 }
 
+// Electron fixes the macOS safeStorage name between loading the main script and
+// ready. Only the original packaged name is supported. Never pass a credential
+// through argv, IPC, the retry marker, or a second copy of the pairing file.
+function pairingStartup(application, platform = process.platform) {
+  if (platform !== 'darwin' || !application.isPackaged || application.commandLine.hasSwitch('user-data-dir')) return null;
+  const home = application.getPath('userData');
+  const file = path.join(home, 'presence-device.json');
+  const marker = path.join(home, 'presence-storage.json');
+  const name = application.getName();
+  const fingerprint = bytes => createHash('sha256').update(bytes).digest('hex');
+  function read(filePath) {
+    const stats = fs.lstatSync(filePath);
+    if (!stats.isFile() || stats.size > 16384) throw new Error('配對資料格式不正確');
+    return fs.readFileSync(filePath);
+  }
+  let hash, mode, legacy = false;
+  try {
+    const bytes = read(file);
+    const stored = JSON.parse(bytes);
+    if (!stored.deviceId || !stored.encryptedToken || !stored.serviceUrl || stored.storage === 'current') return null;
+    hash = fingerprint(bytes);
+    if (stored.storage === 'legacy') mode = 'verified';
+    else {
+      try {
+        const state = JSON.parse(read(marker));
+        if (!/^[a-f0-9]{64}$/.test(state.hash) || !['pending', 'verified', 'revoked', 'blocked'].includes(state.mode)) mode = 'blocked';
+        else if (state.hash === hash) mode = state.mode;
+      } catch (error) { if (error.code !== 'ENOENT') mode = 'blocked'; }
+    }
+    legacy = mode === 'pending' || mode === 'verified';
+    if (legacy) application.setName('lingxiu-cover');
+  } catch { return null; }
+  function matches() {
+    try { return fingerprint(read(file)) === hash; } catch { return false; }
+  }
+  function mark(value) {
+    if (!matches()) throw new Error('裝置配對資料已變更');
+    const temp = marker + `.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify({ hash, mode: value }), { flag: 'wx', mode: 0o600 });
+      fs.renameSync(temp, marker);
+    } finally { try { fs.unlinkSync(temp); } catch {} }
+    mode = value;
+  }
+  return {
+    legacy, matches,
+    restoreName() { if (legacy) application.setName(name); },
+    get pending() { return mode === 'pending'; },
+    blockNextLaunch() { mark('blocked'); mode = 'pending'; },
+    get revoked() { return mode === 'revoked' && matches(); },
+    retryLegacy() {
+      if (legacy || mode || !matches()) return false;
+      mark('pending');
+      const written = JSON.parse(read(marker));
+      if (written.hash !== hash || written.mode !== 'pending') throw new Error('無法保存配對相容設定');
+      application.relaunch();
+      application.exit(0);
+      return true;
+    },
+    mark,
+    clear() { try { fs.unlinkSync(marker); } catch {} mode = ''; }
+  };
+}
+
 class PresenceManager extends EventEmitter {
-  constructor({ localTrial = false } = {}) {
+  constructor({ localTrial = false, startup = null } = {}) {
     super();
     this.localTrial = localTrial;
+    this.startup = startup;
+    this.pairingBusy = false;
     this.device = null;
     this.socket = null;
     this.reconnectTimer = null;
@@ -257,18 +324,50 @@ class PresenceManager extends EventEmitter {
     this.emit('state', this.publicState());
   }
 
-  async loadDevice() {
+  async loadDevice(allowRestart = false) {
     try {
-      const stored = JSON.parse(await fsp.readFile(this.devicePath(), 'utf8'));
-      if (!safeStorage.isEncryptionAvailable()) throw new Error('作業系統安全儲存目前無法使用');
-      const token = safeStorage.decryptString(Buffer.from(String(stored.encryptedToken || ''), 'base64'));
+      const raw = await fsp.readFile(this.devicePath(), 'utf8');
+      let stored;
+      try { stored = JSON.parse(raw); } catch { throw new Error('原配對檔案無法讀取，請確認後重試'); }
+      if (this.startup && !this.startup.matches()) throw new Error('裝置配對資料已變更，請重新開啟程式');
       const serviceUrl = normalizeServiceUrl(stored.serviceUrl, !app.isPackaged);
-      if (!token || !stored.deviceId) throw new Error('裝置配對資料不完整');
+      if (!stored.deviceId || typeof stored.encryptedToken !== 'string' || !stored.encryptedToken) throw new Error('裝置配對資料不完整');
+      if (this.startup?.revoked) throw new Error(EXPIRED_PAIRING);
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('作業系統安全儲存目前無法使用');
+      let token;
+      try {
+        token = safeStorage.decryptString(Buffer.from(stored.encryptedToken, 'base64'));
+        if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error();
+      } catch {
+        if (allowRestart && this.startup?.retryLegacy()) return 'restarting';
+        // If neither identity worked, the next manual launch should try the
+        // current name again. A manual retry in this process still uses legacy.
+        if (this.startup?.pending && this.startup.matches()) this.startup.blockNextLaunch();
+        throw new Error('請允許系統安全儲存存取，再重試或重新開啟程式');
+      }
+      if (this.startup?.pending) {
+        if (!this.startup.matches()) throw new Error('配對已變更，請重新開啟程式');
+        this.publish({ pairingPending: true, error: '正在確認這台電腦的原有配對…' });
+        const response = await fetch(`${serviceUrl}/v1/bootstrap`, {
+          headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10000)
+        }).catch(() => null);
+        if (response?.status === 401 || response?.status === 403) {
+          this.startup.mark('revoked');
+          throw new Error(EXPIRED_PAIRING);
+        }
+        const result = response?.ok && await responseJsonLimited(response).catch(() => null);
+        if (!result?.ok || !result.assignmentStats) throw new Error('暫時無法確認配對，請連線後重試');
+        this.startup.mark('verified');
+      }
       this.device = { serviceUrl, deviceId: String(stored.deviceId), label: String(stored.label || ''), token };
-      this.publish({ configured: true, serviceUrl, deviceLabel: this.device.label, connection: 'offline', error: '' });
+      this.publish({ configured: true, pairingPending: false, retryPairing: false, serviceUrl, deviceLabel: this.device.label, connection: 'offline', error: '' });
       return true;
     } catch (error) {
-      if (error && error.code !== 'ENOENT') this.publish({ connection: 'error', error: `讀取配對資料失敗：${error.message}` });
+      if (error && (error.code !== 'ENOENT' || this.startup)) {
+        const reason = error.code ? '原配對檔案無法讀取，請確認後重試' : error.message;
+        this.publish({ pairingPending: false, retryPairing: reason !== EXPIRED_PAIRING,
+          connection: 'error', error: reason === EXPIRED_PAIRING ? EXPIRED_PAIRING : `讀取配對資料失敗：${reason}` });
+      }
       return false;
     }
   }
@@ -291,12 +390,17 @@ class PresenceManager extends EventEmitter {
     } catch {}
   }
 
-  async start() {
+  async start(allowRestart = false) {
+    if (this.pairingBusy || this.device) return;
+    this.pairingBusy = true;
     this.stopped = false;
-    await this.loadCache();
-    if (!await this.loadDevice()) return;
-    this.connect();
-    this.refreshBootstrap().catch(() => {});
+    try {
+      await this.loadCache();
+      const loaded = await this.loadDevice(allowRestart);
+      if (loaded !== true) return loaded;
+      this.connect();
+      this.refreshBootstrap().catch(() => {});
+    } finally { this.pairingBusy = false; }
   }
 
   stop() {
@@ -324,6 +428,16 @@ class PresenceManager extends EventEmitter {
   }
 
   async pair({ serviceUrl, installKey, label }) {
+    if (this.pairingBusy || this.state.retryPairing || this.state.pairingPending) throw new Error('請先重試原有配對');
+    if (this.device || (fs.existsSync(this.devicePath()) && !(this.state.error === EXPIRED_PAIRING && this.startup?.revoked))) {
+      throw new Error('這台電腦已保留配對，請先確認或解除原有配對');
+    }
+    this.pairingBusy = true;
+    try { return await this.registerDevice({ serviceUrl, installKey, label }); }
+    finally { this.pairingBusy = false; }
+  }
+
+  async registerDevice({ serviceUrl, installKey, label }) {
     const normalizedUrl = normalizeServiceUrl(serviceUrl, !app.isPackaged);
     const key = String(installKey || '').trim();
     const deviceLabel = String(label || '').trim().slice(0, 80) || `${process.platform === 'darwin' ? 'Mac' : 'Windows'} 主持人電腦`;
@@ -337,15 +451,18 @@ class PresenceManager extends EventEmitter {
     const data = await responseJsonLimited(response);
     if (!response.ok || !data.ok || !data.deviceToken || !data.deviceId) throw new Error(data.error || `配對失敗（HTTP ${response.status}）`);
     if (!safeStorage.isEncryptionAvailable()) throw new Error('作業系統安全儲存目前無法使用');
+    if (fs.existsSync(this.devicePath()) && !this.startup?.revoked) throw new Error('原有配對已變更，請重新開啟程式');
     await writePrivateJson(this.devicePath(), {
       serviceUrl: normalizedUrl,
       deviceId: String(data.deviceId),
       label: deviceLabel,
+      storage: this.startup?.legacy ? 'legacy' : 'current',
       encryptedToken: safeStorage.encryptString(String(data.deviceToken)).toString('base64')
     });
+    this.startup?.clear();
     this.stop();
     this.device = { serviceUrl: normalizedUrl, deviceId: String(data.deviceId), label: deviceLabel, token: String(data.deviceToken) };
-    this.publish({ configured: true, serviceUrl: normalizedUrl, deviceLabel, connection: 'connecting', error: '' });
+    this.publish({ configured: true, retryPairing: false, serviceUrl: normalizedUrl, deviceLabel, connection: 'connecting', error: '' });
     this.stopped = false;
     this.connect();
     await this.refreshBootstrap().catch((error) => {
@@ -355,6 +472,8 @@ class PresenceManager extends EventEmitter {
   }
 
   async unpair() {
+    if (this.pairingBusy) throw new Error('請先等候原配對檢查完成');
+    if (!this.device && this.state.retryPairing) throw new Error('請先重試原有配對');
     const device = this.device;
     this.stop();
     if (device && !this.localTrial) {
@@ -365,7 +484,8 @@ class PresenceManager extends EventEmitter {
       }).catch(() => {});
     }
     this.device = null;
-    await fsp.unlink(this.devicePath()).catch(() => {});
+    await fsp.unlink(this.devicePath()).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    this.startup?.clear();
     this.publish({
       configured: false,
       serviceUrl: '',
@@ -503,9 +623,10 @@ class PresenceManager extends EventEmitter {
       this.publish({ error: `同步失敗：${error.message}`, stale: true });
       throw error;
     }
-    const data = response.status === 401 ? null : await responseJsonLimited(response);
+    const denied = response.status === 401 || response.status === 403;
+    const data = denied ? null : await responseJsonLimited(response);
     if (generation !== this.bootstrapGeneration || device !== this.device) return this.publicState();
-    if (response.status === 401) {
+    if (denied) {
       this.expirePairing();
       throw new Error(EXPIRED_PAIRING);
     }
@@ -588,7 +709,7 @@ class PresenceManager extends EventEmitter {
       this.publish({ connection: 'offline', error: `即時連線中斷：${detail}` });
     });
     socket.on('unexpected-response', (_request, response) => {
-      if (this.socket === socket && response.statusCode === 401) {
+      if (this.socket === socket && [401,403].includes(response.statusCode)) {
         this.expirePairing();
         return;
       }
@@ -611,6 +732,7 @@ class PresenceManager extends EventEmitter {
 }
 
 module.exports = {
+  pairingStartup,
   SCHEDULE_CACHE_TTL_MS,
   PresenceManager,
   appDateKey,

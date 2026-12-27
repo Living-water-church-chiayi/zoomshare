@@ -488,6 +488,100 @@ test('keeps device secrets out of renderer bridges', () => {
   assert.match(presence, /authorization: `Bearer \$\{this\.device\.token\}`/);
 });
 
+test('macOS compatibility is bound to one unchanged device file and can only relaunch before the first window', async t => {
+  const { pairingStartup } = require('../src/presence');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pair-startup-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const file = path.join(dir, 'presence-device.json');
+  const marker = path.join(dir, 'presence-storage.json');
+  let restarts = 0, name = '靈修班主持助手';
+  const application = { isPackaged:true, commandLine:{hasSwitch:()=>false}, getPath:()=>dir,
+    getName:()=>name, setName:value=>{name=value;}, relaunch:()=>{restarts++;}, exit:code=>assert.equal(code,0) };
+  const launch = () => pairingStartup(application,'darwin');
+  assert.equal(launch(),null);
+  const original = JSON.stringify({serviceUrl:'https://example.invalid',deviceId:'test',label:'test',encryptedToken:'opaque'});
+  fs.writeFileSync(file,original);
+  assert.equal(pairingStartup(application,'win32'),null);
+  assert.equal(pairingStartup({...application,isPackaged:false},'darwin'),null);
+  assert.equal(pairingStartup({...application,commandLine:{hasSwitch:()=>true}},'darwin'),null);
+  const first = launch();
+  assert.equal(first.legacy,false);
+  assert.equal(first.retryLegacy(),true);
+  assert.equal(first.retryLegacy(),false);
+  assert.equal(restarts,1);
+  const legacy = launch();
+  assert.equal(name,'lingxiu-cover');
+  legacy.restoreName();
+  assert.equal(name,'靈修班主持助手');
+  assert.equal(legacy.pending,true);
+  assert.equal(legacy.retryLegacy(),false);
+  legacy.mark('verified');
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  const again = launch();
+  assert.equal(again.legacy,true);
+  again.restoreName();
+  assert.equal(again.pending,false);
+  fs.writeFileSync(file,original.replace('opaque','replacement'));
+  assert.equal(again.matches(),false);
+  assert.equal(launch().legacy,false);
+  fs.writeFileSync(marker,'{');
+  assert.equal(launch().retryLegacy(),false);
+  fs.unlinkSync(file);
+  assert.equal(launch(),null);
+  assert.equal(restarts,1);
+  const main = fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+  assert.match(main,/pairingStartup\(app\)[\s\S]*app\.whenReady\(\)\.then\(async \(\) => \{\s*storageStartup\?\.restoreName\(\)[\s\S]*presenceManager\.start\(true\)[\s\S]*await createWindow\(\)/);
+  assert.equal(main.match(/presenceManager\.start\(true\)/g).length,1);
+});
+
+test('pending pairing preserves the original file on lock, network failure and authorization denial', async t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'pair-check-'));
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const file = path.join(dir,'presence-device.json');
+  const stored = JSON.stringify({serviceUrl:'https://example.invalid',deviceId:'synthetic',label:'fixture',encryptedToken:'bW9jaw=='});
+  fs.writeFileSync(file,stored);
+  let available = false, status = 0, requests = 0, mode = 'pending';
+  const module = {exports:{}};
+  const source = fs.readFileSync(path.join(root,'src/presence.js'),'utf8');
+  const safeStorage = { isEncryptionAvailable:()=>available, decryptString:()=> 'x'.repeat(43) };
+  const load = name => name === 'electron' ? { app:{getPath:()=>dir,isPackaged:true}, safeStorage }
+    : name.startsWith('./') ? require(path.join(root,'src',name)) : require(name);
+  const fetch = async (address,options) => {
+    requests++;
+    assert.equal(address,'https://example.invalid/v1/bootstrap');
+    assert.ok(!options.body);
+    if (!status) throw Error('offline');
+    return Response.json({ok:true,assignmentStats:{}},{status});
+  };
+  vm.compileFunction(source,['module','require','fetch'])(module,load,fetch);
+  const startup = {matches:()=>true, pending:true, mark:newMode=>{mode=newMode;}};
+  const manager = new module.exports.PresenceManager({startup});
+  assert.equal(await manager.loadDevice(),false);
+  assert.equal(requests,0);
+  assert.equal(manager.state.retryPairing,true);
+  await assert.rejects(manager.pair({}),/重試原有配對/);
+  available = true;
+  assert.equal(await manager.loadDevice(),false);
+  assert.match(manager.state.error,/連線後重試/);
+  assert.equal(mode,'pending');
+  await assert.rejects(manager.pair({}),/重試原有配對/);
+  for (status of [401,403]) {
+    assert.equal(await manager.loadDevice(),false);
+    assert.equal(manager.device,null);
+    assert.equal(manager.state.retryPairing,false);
+    assert.equal(mode,'revoked');
+    assert.match(manager.state.error,/配對已失效/);
+  }
+  status = 200;
+  const valid = new module.exports.PresenceManager({startup});
+  assert.equal(await valid.loadDevice(),true);
+  assert.equal(mode,'verified');
+  assert.equal(valid.publicState().configured,true);
+  assert.equal(JSON.stringify(valid.publicState()).includes('x'.repeat(43)),false);
+  await assert.rejects(valid.pair({}),/已保留配對/);
+  assert.equal(fs.readFileSync(file,'utf8'),stored);
+});
+
 test('host console is a separate locked-down renderer', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
   const html = fs.readFileSync(path.join(root, 'src', 'host', 'index.html'), 'utf8');

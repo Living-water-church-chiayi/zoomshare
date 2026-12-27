@@ -224,6 +224,7 @@ function coverMaterial() {
     return label + '・' + keys.join('、');
   }
   if (label === '自訂教材') return keys.join('、') || title || label;
+  if (label === '竭誠獻上') return '《竭誠獻上》';
   return !label || label === '靈修教材' ? '教材待確認' : label;
 }
 
@@ -237,7 +238,13 @@ function applyCover(backgroundUrl) {
   const rl = $('readingLines');
   rl.innerHTML = '';
   const auto = cfg.coverMaterialAuto !== false;
-  const extra = (cfg.readingExtra || '').split('\n').map(s => s.trim()).filter(s => s && (!auto || s !== '竭誠獻上'));
+  let includeUtmost = !auto;
+  const extra = (cfg.readingExtra || '').split('\n').map(s => s.trim()).filter(Boolean).flatMap(line => {
+    if (!/^(?:竭誠獻上|《\s*竭誠獻上\s*》)$/.test(line)) return [line];
+    if (!includeUtmost) return [];
+    includeUtmost = false;
+    return ['《竭誠獻上》'];
+  });
   const lines = cachedRest() ? [coverMaterial()] : [scriptureIsCurrent() ? formatRef() : '讀經進度待更新',
     ...(auto ? [coverMaterial()] : []), ...extra];
   if (cachedUtmostDateKey !== appDateKey()) $('materialPreview').textContent = '正在確認教材…';
@@ -556,8 +563,9 @@ function sameWorshipUrl(left, right) {
 }
 
 function currentWorshipAnnouncement() {
-  const url = String(cfg.worshipUrl || '').trim();
-  const title = sameWorshipUrl(cfg.worshipTitleUrl, url) ? meaningfulWorshipTitle(cfg.worshipTitle) : '';
+  const song = songForDay();
+  const url = String(song.worshipUrl || '').trim();
+  const title = sameWorshipUrl(song.worshipTitleUrl, url) ? meaningfulWorshipTitle(song.worshipTitle) : '';
   return { title, url };
 }
 
@@ -588,33 +596,36 @@ async function lookupWorshipTitle(url) {
 }
 
 async function ensureCurrentWorshipAnnouncementTitle(showProgress = false) {
+  const date = appDateKey();
   let worship = currentWorshipAnnouncement();
   if (!worship.url || worship.title) return worship;
   const requestedUrl = worship.url;
   if (showProgress) toast('正在讀取敬拜歌名…', 4000);
   const title = await lookupWorshipTitle(requestedUrl);
-  if (!sameWorshipUrl(cfg.worshipUrl, requestedUrl)) return currentWorshipAnnouncement();
+  if (date !== appDateKey() || !sameWorshipUrl(songForDay().worshipUrl, requestedUrl)) return currentWorshipAnnouncement();
   if (!title) return currentWorshipAnnouncement();
 
   const latest = currentWorshipAnnouncement();
   if (latest.title) return latest;
   const resolvedTitle = title;
   const manualTitle = $('inWorshipTitle');
-  if (manualTitle && sameWorshipUrl($('inWorshipUrl').value, requestedUrl)) {
+  if (songDay === date && manualTitle && sameWorshipUrl($('inWorshipUrl').value, requestedUrl)) {
     // Do not overwrite a title being edited while metadata was in flight.
     if (meaningfulWorshipTitle(manualTitle.value)) return currentWorshipAnnouncement();
     manualTitle.value = resolvedTitle;
     manualTitle.dataset.url = requestedUrl;
   }
-  cfg.worshipTitle = resolvedTitle;
-  cfg.worshipTitleUrl = requestedUrl;
+  const fields = { worshipTitle: resolvedTitle, worshipTitleUrl: requestedUrl };
+  Object.assign(songForDay(), fields);
+  if (songDay === date) Object.assign(editorSong(), fields);
   await window.api.setConfig(cfg);
-  if (!sameWorshipUrl(cfg.worshipUrl, requestedUrl)) return currentWorshipAnnouncement();
+  if (date !== appDateKey() || !sameWorshipUrl(songForDay().worshipUrl, requestedUrl)) return currentWorshipAnnouncement();
   worship = currentWorshipAnnouncement();
   return worship.title ? worship : { title: resolvedTitle, url: requestedUrl };
 }
 
 function focusWorshipTitleEditor() {
+  selectSongDay(activeSongDay);
   openSettings('media');
   $('inWorshipTitle').focus();
 }
@@ -729,14 +740,14 @@ async function prefillManualWorshipTitle() {
   const titleInput = $('inWorshipTitle');
   prepareWorshipTitleDraft(titleInput, url);
   if (!url || meaningfulWorshipTitle(titleInput.value)) return;
-  const known = currentWorshipAnnouncement();
+  const known = { url: editorSong().worshipTitleUrl, title: editorSong().worshipTitle };
   const knownTitle = sameWorshipUrl(known.url, url) ? meaningfulWorshipTitle(known.title) : '';
   if (knownTitle) {
     titleInput.value = knownTitle;
     titleInput.dataset.url = url;
     $('songs').dispatchEvent(new Event('check-selection'));
-    collectSettings();
-    await window.api.setConfig(cfg);
+    collectSongSettings();
+    await saveSettings();
     return;
   }
   const token = ++manualWorshipTitleRequestToken;
@@ -747,8 +758,8 @@ async function prefillManualWorshipTitle() {
     titleInput.value = title;
     titleInput.dataset.url = url;
     $('songs').dispatchEvent(new Event('check-selection'));
-    collectSettings();
-    await window.api.setConfig(cfg);
+    collectSongSettings();
+    await saveSettings();
   }
 }
 
@@ -761,7 +772,7 @@ function fillWorshipTime(prefix, value) {
 
 function resetWorshipRangeForUrl() {
   const url = $('inWorshipUrl').value.trim();
-  if (url === String(cfg.worshipUrl || '').trim() || sameWorshipUrl(url, cfg.worshipUrl)) return;
+  if (url === String(editorSong().worshipUrl || '').trim() || sameWorshipUrl(url, editorSong().worshipUrl)) return;
   fillWorshipTime('worshipStart', null);
   fillWorshipTime('worshipEnd', null);
 }
@@ -788,23 +799,29 @@ function fillSettings() {
   $('inScheduleUrl').value = cfg.scheduleUrl || '';
   fillScriptureControls();
   $('inMusicUrl').value = cfg.musicUrl || '';
-  $('inWorshipUrl').value = cfg.worshipUrl || '';
-  const manualTitle = sameWorshipUrl(cfg.worshipTitleUrl, cfg.worshipUrl) ? meaningfulWorshipTitle(cfg.worshipTitle) : '';
-  $('inWorshipTitle').value = manualTitle;
-  if (manualTitle) $('inWorshipTitle').dataset.url = cfg.worshipTitleUrl;
-  else delete $('inWorshipTitle').dataset.url;
-  fillWorshipTime('worshipStart', cfg.worshipStartSeconds || null);
-  fillWorshipTime('worshipEnd', cfg.worshipEndSeconds);
-  $('worshipFadeIn').value = cfg.worshipFadeInSeconds ?? 1;
-  $('worshipFadeOut').value = cfg.worshipFadeOutSeconds ?? 1;
+  fillSongFields();
   $('musicVolume').value = cfg.musicVolume;
   $('autoPlayMusic').checked = !!cfg.autoPlayMusic;
   $('preventLeftArrowWorship').checked = cfg.preventLeftArrowWorship !== false;
   $('cacheKeepDays').value = String(cfg.cacheKeepDays != null ? cfg.cacheKeepDays : 30);
 }
 
-function collectSettings() {
-  cfg.worshipUrl = $('inWorshipUrl').value.trim();
+function fillSongFields() {
+  const song = editorSong();
+  $('inWorshipUrl').value = song.worshipUrl || '';
+  const title = sameWorshipUrl(song.worshipTitleUrl, song.worshipUrl) ? meaningfulWorshipTitle(song.worshipTitle) : '';
+  $('inWorshipTitle').value = title;
+  if (title) $('inWorshipTitle').dataset.url = song.worshipTitleUrl;
+  else delete $('inWorshipTitle').dataset.url;
+  fillWorshipTime('worshipStart', song.worshipStartSeconds || null);
+  fillWorshipTime('worshipEnd', song.worshipEndSeconds);
+  $('worshipFadeIn').value = song.worshipFadeInSeconds ?? 1;
+  $('worshipFadeOut').value = song.worshipFadeOutSeconds ?? 1;
+}
+
+function collectSongSettings() {
+  const song = editorSong();
+  song.worshipUrl = $('inWorshipUrl').value.trim();
   syncVideoSource();
   const start = readWorshipTime('worshipStart') ?? 0;
   const end = readWorshipTime('worshipEnd');
@@ -817,13 +834,13 @@ function collectSettings() {
   const outside = videoDuration > 0 && (start >= videoDuration || end > videoDuration);
   const validRange = Number.isFinite(start) && (end === null || Number.isFinite(end)) && !reversed && !outside;
   if (validRange) {
-    cfg.worshipStartSeconds = start;
-    cfg.worshipEndSeconds = end;
+    song.worshipStartSeconds = start;
+    song.worshipEndSeconds = end;
   }
   const fadeInValid = $('worshipFadeIn').checkValidity();
   const fadeOutValid = $('worshipFadeOut').checkValidity();
-  if (fadeInValid) cfg.worshipFadeInSeconds = Number($('worshipFadeIn').value);
-  if (fadeOutValid) cfg.worshipFadeOutSeconds = Number($('worshipFadeOut').value);
+  if (fadeInValid) song.worshipFadeInSeconds = Number($('worshipFadeIn').value);
+  if (fadeOutValid) song.worshipFadeOutSeconds = Number($('worshipFadeOut').value);
   const error = reversed ? '起訖未儲存，結束時間須晚於開始'
     : outside ? '起訖未儲存，請確認時間在影片長度內'
     : !validRange ? '起訖未儲存，請檢查分、秒（0–59 秒）'
@@ -833,6 +850,16 @@ function collectSettings() {
   const message = error || '設定自動存到本機，選曲需另確認';
   if (hint.textContent !== message) hint.textContent = message;
 
+  updateRangeTracks();
+  song.worshipTitle = meaningfulWorshipTitle($('inWorshipTitle').value);
+  song.worshipTitleUrl = song.worshipUrl;
+  if (song.worshipTitle) $('inWorshipTitle').dataset.url = song.worshipUrl;
+  else delete $('inWorshipTitle').dataset.url;
+  saveSongDraft();
+}
+
+function collectSettings() {
+  collectSongSettings();
   cfg.fillMode = 'blur';
   cfg.dateAuto = $('dateAuto').checked;
   cfg.dateManual = `${+$('dateMonth').value}/${+$('dateDay').value}`;
@@ -841,11 +868,6 @@ function collectSettings() {
   cfg.scheduleEnabled = $('scheduleEnabled').checked;
   cfg.scheduleUrl = $('inScheduleUrl').value.trim();
   cfg.musicUrl = $('inMusicUrl').value.trim();
-  updateRangeTracks();
-  cfg.worshipTitle = meaningfulWorshipTitle($('inWorshipTitle').value);
-  cfg.worshipTitleUrl = cfg.worshipUrl;
-  if (cfg.worshipTitle) $('inWorshipTitle').dataset.url = cfg.worshipUrl;
-  else delete $('inWorshipTitle').dataset.url;
   cfg.musicVolume = parseFloat($('musicVolume').value);
   cfg.autoPlayMusic = $('autoPlayMusic').checked;
   cfg.preventLeftArrowWorship = $('preventLeftArrowWorship').checked;
@@ -853,7 +875,9 @@ function collectSettings() {
 }
 
 async function pasteInto(inputId) {
+  const day = songDay;
   const txt = await window.api.readClipboard();
+  if (inputId === 'inWorshipUrl' && day !== songDay) return;
   if (txt && txt.trim()) {
     const el = $(inputId);
     el.value = txt.trim();
@@ -877,6 +901,7 @@ function saveSettings() {
     if (cutoff !== savedCutoff) {
       savedCutoff = cutoff;
       DevotionalDate.configure(cutoff);
+      syncSongDay();
       refreshDailyReadingData({ forceRefresh: true }).catch(console.warn);
       if (!$('settingsPanel').classList.contains('hidden')) $('songs').dispatchEvent(new Event('refresh-songs'));
     }
@@ -889,7 +914,12 @@ function saveSettings() {
   });
 }
 
-function onSettingsChanged() {
+function onSettingsChanged(event) {
+  if (event?.target?.closest('#settingsMedia fieldset:first-child')) {
+    collectSongSettings();
+    saveSettings();
+    return;
+  }
   collectSettings();
   $('manualDateFields').hidden = !!cfg.dateAuto;
   applyCover(null);
@@ -908,7 +938,7 @@ function hideBadge() { $('dlBadge').classList.add('hidden'); }
 const downloadProgressStates = new Map();
 function handleMediaProgress(update) {
   let { kind, percent, phase, url, quality, requestId } = update;
-  const expectedUrl = kind === 'video' ? cfg.worshipUrl : cfg.musicUrl;
+  const expectedUrl = kind === 'video' ? editorSong().worshipUrl : cfg.musicUrl;
   if (url && !sameWorshipUrl(url, expectedUrl)) return;
   if (kind === 'video' && quality != null && Number(quality) !== Number(cfg.videoQuality)) return;
   const previous = downloadProgressStates.get(kind);
@@ -921,7 +951,7 @@ function handleMediaProgress(update) {
     downloadedBytes: update.downloadedBytes ?? (sameRequest ? previous.downloadedBytes : undefined), timer: null };
   downloadProgressStates.set(kind, state);
   const renderProgress = () => {
-    const active = [...downloadProgressStates.values()].filter((item) => sameWorshipUrl(item.url, item.kind === 'video' ? cfg.worshipUrl : cfg.musicUrl));
+    const active = [...downloadProgressStates.values()].filter((item) => sameWorshipUrl(item.url, item.kind === 'video' ? editorSong().worshipUrl : cfg.musicUrl));
     if (active.length) showBadge(active.map((item) => mediaProgressLabel(item.kind, item.percent, item.phase, '下載', item)).join(' · '));
     else hideBadge();
   };
@@ -971,12 +1001,12 @@ function mediaProgressLabel(kind, percent, phase, action = '下載', details = n
 // 在背景預先下載媒體，減少正式播放時的等待。
 async function prefetch(kind) {
   const label = kind === 'video' ? '敬拜影片' : '背景音樂';
-  const url = kind === 'video' ? cfg.worshipUrl : cfg.musicUrl;
+  const url = kind === 'video' ? editorSong().worshipUrl : cfg.musicUrl;
   if (!url) return;
   const source = videoSource;
   const s = await window.api.mediaStatus(url, kind, cfg.videoQuality).catch(() => ({}));
   if (kind === 'video') {
-    if (source !== videoSource || url !== cfg.worshipUrl || videoJob) return;
+    if (source !== videoSource || url !== editorSong().worshipUrl || videoJob) return;
     if (s.cached && !videoError) return checkVideo();
     const result = await prepareVideo();
     if (result && !result.ok && isMainCover() && $('settingsPanel').classList.contains('hidden')) toast('敬拜影片下載失敗，請至設定重試', 5200);
@@ -2377,6 +2407,7 @@ function scheduleDailyReadingRefresh() {
 }
 
 async function handleDailyReadingLifecycleWake() {
+  if (cfg && !settingsTrial) syncSongDay();
   if (cfg && (cachedUtmostDateKey !== appDateKey() || !scriptureIsCurrent())) applyCover(null);
   try { await window.api.clearExpiredScheduleCache(); } catch {}
   refreshDailyReadingDataIfNeeded().catch(() => {});
@@ -2660,7 +2691,8 @@ function prevFlowPageOrStep(source = 'button') {
 
 // ---------- 敬拜影片 ----------
 async function startWorship() {
-  if (!cfg.worshipUrl) {
+  const song = editorSong();
+  if (!song.worshipUrl) {
     flowStep = 'cover';
     trialEdge = '';
     setLiveStep('cover');
@@ -2670,11 +2702,11 @@ async function startWorship() {
     resumeMusicOnCover();
     return false;
   }
-  worshipPlaybackSettings = { ...cfg };
+  worshipPlaybackSettings = { ...song, day: songDay };
   worshipRangePreview = false;
   worshipMarkerPreview = null;
   renderWorshipTimeline();
-  const requestedUrl = cfg.worshipUrl;
+  const requestedUrl = song.worshipUrl;
   const requestedQuality = cfg.videoQuality;
   const requestToken = ++worshipRequestToken;
   const layer = $('worshipLayer');
@@ -2697,7 +2729,7 @@ async function startWorship() {
 
   const r = await prepareVideo();
   if (requestToken !== worshipRequestToken || !worshipActive) return false;
-  if (!r || cfg.worshipUrl !== requestedUrl || cfg.videoQuality !== requestedQuality) {
+  if (!r || songDay !== worshipPlaybackSettings.day || editorSong().worshipUrl !== requestedUrl || cfg.videoQuality !== requestedQuality) {
     await backToCover();
     return false;
   }
@@ -2899,6 +2931,7 @@ async function toggleWorshipPlayback() {
   const transportToken = worshipTransportToken;
   try {
     if (settingsTrial) {
+      if (worshipPlaybackSettings?.day && worshipPlaybackSettings.day !== appDateKey()) { toast('其他日期僅供試聽，請先返回當堂'); return; }
       if (cachedRest()) { toast('這一天暫停聚會'); return; }
       settingsTrial = false;
       $('trialBanner').hidden = true;
@@ -3457,10 +3490,11 @@ function renderWorshipTimeline() {
   }
   if (settingsTrial) {
     $('trialBanner').hidden = false;
+    const other = worshipPlaybackSettings?.day && worshipPlaybackSettings.day !== appDateKey();
     const trialStatus = trialEdge ? (trialEdge === 'in' ? '試聽開頭' : '試聽結尾') + ' · 結束後暫停'
-      : '試聽已暫停 · 按播放從起點正式開始';
+      : other ? `${worshipPlaybackSettings.day} 試聽已暫停 · 請返回設定` : '試聽已暫停 · 按播放從起點正式開始';
     if ($('trialStatus').textContent !== trialStatus) $('trialStatus').textContent = trialStatus;
-    $('wReturn').disabled = !!trialEdge || cachedRest();
+    $('wReturn').disabled = !!trialEdge || !!other || cachedRest();
   } else $('wReturn').disabled = false;
   const hint = trialEdge ? '試聽中' : worshipMarkerPreview
     ? (worshipMarkerDrag ? '拖曳預覽 · Esc 取消' : '已暫停 · 從 IN 播放')
@@ -3497,8 +3531,10 @@ function pauseForWorshipRangeEdit() {
 
 function saveWorshipRange() {
   const { worshipStartSeconds, worshipEndSeconds } = worshipPlaybackSettings;
-  if (!sameWorshipUrl(cfg.worshipUrl, worshipPlaybackSettings.worshipUrl)) return;
-  Object.assign(cfg, { worshipStartSeconds, worshipEndSeconds });
+  if (worshipPlaybackSettings.day && worshipPlaybackSettings.day !== songDay) return;
+  if (!sameWorshipUrl(editorSong().worshipUrl, worshipPlaybackSettings.worshipUrl)) return;
+  Object.assign(editorSong(), { worshipStartSeconds, worshipEndSeconds });
+  saveSongDraft();
   fillWorshipTime('worshipStart', worshipStartSeconds || null);
   fillWorshipTime('worshipEnd', worshipEndSeconds);
   window.api.setConfig({ ...cfg }).catch((error) => toast('播放範圍儲存失敗：' + error.message, 3000));
@@ -3544,7 +3580,8 @@ function setupWorshipRangeEditing() {
   const video = $('worshipVideo');
   const track = $('wTimelineTrack');
   const canEdit = () => worshipActive && activeWorshipRange && video.duration >= 1 &&
-    !worshipMarkerDrag && sameWorshipUrl(cfg.worshipUrl, worshipPlaybackSettings.worshipUrl);
+    !worshipMarkerDrag && (!worshipPlaybackSettings.day || worshipPlaybackSettings.day === songDay) &&
+    sameWorshipUrl(editorSong().worshipUrl, worshipPlaybackSettings.worshipUrl);
   for (const [id, edge] of [['wMarkIn', 'in'], ['wMarkOut', 'out']]) {
     const marker = $(id);
     const ownsDrag = (event) => worshipMarkerDrag?.id === id && worshipMarkerDrag.pointerId === event.pointerId;
@@ -3757,8 +3794,9 @@ function setupWorshipControls() {
   for (const edge of ['In', 'Out']) {
     $('wTry' + edge).onclick = () => listenTrial(edge.toLowerCase());
     $('try' + edge).onclick = () => {
-      collectSettings();
-      if (!cfg.worshipUrl) { $('inWorshipUrl').focus(); toast('請先填寫影片連結'); return; }
+      collectSongSettings();
+      if (!editorSong().worshipUrl) { $('inWorshipUrl').focus(); toast('請先填寫影片連結'); return; }
+      if (songDay !== activeSongDay && (worshipActive || liveDate)) { toast('聚會中不能試聽其他日期'); return; }
       if ($('settingsSaveHint').classList.contains('has-error') || flowTransitioning) return;
       closeSettings();
       if (worshipActive) { listenTrial(edge.toLowerCase()); return; }
@@ -4010,6 +4048,7 @@ function setupSettingsTabs() {
 let settingsOpener = null;
 
 function openSettings(tab) {
+  syncSongDay();
   try { $('settingsPanel').dataset.theme = localStorage.getItem('hostTheme') || 'plum'; } catch { /* Keep default. */ }
   if ($('settingsPanel').classList.contains('hidden')) {
     settingsOpener = document.activeElement === document.body ? $('btnSettings') : document.activeElement;
@@ -4208,7 +4247,7 @@ async function init() {
     if (cfg.musicUrl) prefetch('audio');
   });
   $('inWorshipUrl').addEventListener('change', async () => {
-    collectSettings();
+    collectSongSettings();
     prefetch('video');
     await prefillManualWorshipTitle();
   });
@@ -4216,7 +4255,7 @@ async function init() {
   // 媒體下載進度。
   window.api.onMediaProgress(update => {
     handleMediaProgress(update);
-    if (update.kind === 'video' && videoJob && sameWorshipUrl(update.url, cfg.worshipUrl) &&
+    if (update.kind === 'video' && videoJob && sameWorshipUrl(update.url, editorSong().worshipUrl) &&
         (update.quality == null || Number(update.quality) === Number(cfg.videoQuality))) {
       $('videoStatus').textContent = mediaProgressLabel('video', update.percent, update.phase, '下載', update);
     }

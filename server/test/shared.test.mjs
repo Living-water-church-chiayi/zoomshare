@@ -526,6 +526,9 @@ test('shared weekly picks are authenticated, count once, reject stale edits and 
   assert.equal((await send(sunday)).status, 401);
   service.authorizedDevice = async () => ({ deviceId: 'host' });
   const a = { week: '2027-01-04', title: '甲', id: 'aaaaaaaaaaa', revision: 0 };
+  assert.equal((await send('2027-01-12')).status, 200, 'Sunday can request the next Tuesday');
+  assert.equal((await send('2027-01-13')).status, 400, 'Wednesday is outside the service window');
+  assert.equal((await send('2027-02-02')).status, 400, 'Arbitrary later classes remain unavailable');
   assert.equal((await send(sunday, a)).status, 200);
   assert.equal((await send(sunday, a)).status, 200);
   const b = { ...a, title: '乙', id: 'bbbbbbbbbbb' };

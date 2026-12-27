@@ -477,6 +477,10 @@ function renderState(state) {
   }
   setHidden($('setupView'), state.configured);
   setHidden($('consoleView'), !state.configured);
+  setHidden($('pairRecovery'), !state.error && !state.pairingPending);
+  $('pairRecoveryMessage').textContent = state.error || '';
+  setHidden($('retryPairing'), !state.retryPairing || !!state.pairingPending);
+  setHidden($('pairForm'), !!state.pairingPending || !!state.retryPairing);
   if (!state.configured) return;
 
   document.querySelector('.console-header h1').textContent = state.localTrial ? '主持人服務控制台・本機試用' : '主持人服務控制台';
@@ -698,6 +702,13 @@ async function init() {
   window.addEventListener('keydown', handleHostReadingKeydown);
   $('deviceLabel').value = `${window.hostApi.platform === 'darwin' ? 'Mac' : 'Windows'} 主持人電腦`;
   $('pairForm').addEventListener('submit', submitPair);
+  $('retryPairing').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { renderState(await window.hostApi.retryPairing()); }
+    catch { $('pairRecoveryMessage').textContent = '暫時無法確認配對，請稍後重試。'; }
+    finally { button.disabled = false; }
+  });
   $('scriptureEligibleList').addEventListener('click', chooseCandidate);
   $('utmostEligibleList').addEventListener('click', chooseCandidate);
   $('scriptureAssignments').addEventListener('click', activateAssignment);

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('hostApi', {
   onStage: (fn) => ipcRenderer.on('stage:state', (_event, stage) => fn(stage)),
   stageAction: (action) => ipcRenderer.send('stage:action', action),
   getState: () => ipcRenderer.invoke('presence:state'),
+  retryPairing: () => ipcRenderer.invoke('presence:retry'),
   pair: (settings) => ipcRenderer.invoke('presence:pair', settings),
   unpair: () => ipcRenderer.invoke('presence:unpair'),
   refresh: () => ipcRenderer.invoke('presence:refresh'),

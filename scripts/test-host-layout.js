@@ -551,6 +551,12 @@ async function run() {
   assert.equal(await evaluateUpdate("document.body.scrollWidth <= innerWidth"),true);
   await evaluateUpdate("renderState({ ...currentState, configured:false })");
   assert.equal(await evaluateUpdate("$('setupView').contains($('appUpdate')) && $('appUpdate').offsetHeight>0"),true);
+  await evaluateUpdate("renderState({ ...currentState, configured:false, error:'讀取配對資料失敗：暫時無法確認配對，請連線後重試', retryPairing:true }); $('appUpdate').hidden=true; window.scrollTo(0,0)");
+  assert.equal(await evaluateUpdate("$('pairForm').offsetHeight === 0 && $('retryPairing').offsetHeight > 0 && $('pairRecoveryMessage').textContent.includes('重試')"),true);
+  await preview('pair-retry');
+  await evaluateUpdate("renderState({ ...currentState, configured:false, error:'裝置配對已失效，請重新配對', retryPairing:false })");
+  assert.equal(await evaluateUpdate("$('pairForm').offsetHeight > 0 && $('retryPairing').offsetHeight === 0"),true);
+  await preview('pair-expired');
   window.destroy();
   console.log('Host console layout test passed');
 }

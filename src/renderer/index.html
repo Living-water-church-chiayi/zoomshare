@@ -140,6 +140,15 @@
       <section id="settingsMedia" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabMedia" tabindex="0">
         <fieldset>
           <legend>敬拜影片</legend>
+          <div class="song-preparation">
+            <label for="songDay">詩歌預備日期</label>
+            <div class="url-row">
+              <select id="songDay" aria-describedby="songDayHint"></select>
+              <button type="button" id="songToday" class="paste-btn">回到當堂</button>
+            </div>
+            <p id="songDayHint" class="field-note" role="status"></p>
+            <button type="button" id="songDefault" hidden>恢復預設曲目</button>
+          </div>
           <div id="worshipUrlRow">
             <label>影片連結
               <div class="url-row">
@@ -153,7 +162,7 @@
             <input type="text" id="inWorshipTitle" maxlength="128" placeholder="留空會自動辨識歌曲名稱" />
           </label>
           <details class="settings-disclosure" id="songs">
-            <summary><span>本週敬拜與常用歌曲<small id="weeklySummary" role="status">展開可確認本週選曲</small></span></summary>
+            <summary><span>本週紀錄與常用歌曲<small id="weeklySummary" role="status">展開可確認本週選曲</small></span></summary>
             <div class="settings-disclosure-body">
               <div class="field-note" id="songScope"></div>
               <p class="field-note" id="songStatus" role="status"></p>
@@ -221,7 +230,8 @@
           <input type="hidden" id="inScheduleUrl" />
           <label class="inline"><input type="checkbox" id="scheduleEnabled" /> 自動更新靈修進度</label>
           <p class="field-note">依台北時間切換，敬拜和閱讀中會等回到封面再換日。</p>
-          <label class="inline">隔天預備時間 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
+          <label class="inline">切換至下堂課 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
+          <p class="field-note">台北時間週二至週五上課。週五切換後至週一，預備下個週二。</p>
           <p class="field-note" id="preparationDate" role="status"></p>
           <button id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
           <p id="scheduleStatus" class="hint" role="status"></p>

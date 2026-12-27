@@ -15,6 +15,10 @@
     <section id="setupView" class="setup-view hidden">
       <img class="welcome-mark" src="../renderer/images/app-icon.png" alt="" aria-hidden="true" />
       <h1>設定主持人電腦</h1>
+      <div id="pairRecovery" class="hidden" role="status">
+        <p id="pairRecoveryMessage"></p>
+        <button id="retryPairing" type="button" class="primary wide">重試原有配對</button>
+      </div>
       <p>安裝人員只需在這台電腦輸入一次服務網址及安裝金鑰；之後主持人不必登入或重新授權。</p>
       <form id="pairForm">
         <label>服務網址

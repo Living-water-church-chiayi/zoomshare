@@ -14,7 +14,7 @@ const { promisify } = require('util');
 const execFileP = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
 const { createAppUpdates } = require('./app-updates');
-const { PresenceManager } = require('./presence');
+const { PresenceManager, pairingStartup } = require('./presence');
 const { createReader, dailyBread } = require('./devotional');
 const { manualReader } = require('./prayer-manual');
 const DevotionalDate = require('./devotional-date');
@@ -38,7 +38,9 @@ if (LOCAL_TRIAL) {
   }
   app.setPath('userData', trialData);
 }
-const presenceManager = new PresenceManager({ localTrial: LOCAL_TRIAL });
+const storageStartup = pairingStartup(app);
+const presenceManager = new PresenceManager({ localTrial: LOCAL_TRIAL, startup: storageStartup });
+let startupComplete = false;
 const APP_ICON_PATH = path.join(__dirname, 'renderer', 'images', 'app-icon.png');
 const ROSTER_SHEET_URL = 'https://docs.google.com/spreadsheets/d/11O0As3DWpT45otcL5T7BadMpPVWcWKAoiZ5OUPocMpA/edit#gid=20260720';
 
@@ -1400,9 +1402,10 @@ async function cleanCache(keepDays) {
   if (cfg.musicUrl) {
     try { keepPrefixes.push(cacheKey(normalizeMediaRequest(cfg.musicUrl, 'audio').url, 'audio') + '.'); } catch {}
   }
-  if (cfg.worshipUrl) {
+  const scheduled = Object.entries(cfg.worshipByDate || {}).filter(([day]) => day >= DevotionalDate.dateKey()).map(([, song]) => song.worshipUrl);
+  for (const url of new Set([cfg.worshipUrl, ...scheduled].filter(Boolean))) {
     try {
-      const request = normalizeMediaRequest(cfg.worshipUrl, 'video', cfg.videoQuality);
+      const request = normalizeMediaRequest(url, 'video', cfg.videoQuality);
       keepPrefixes.push(cacheKey(request.url, request.kind, request.quality) + '.');
     } catch {}
   }
@@ -1499,6 +1502,22 @@ function sanitizeConfig(input) {
   const worshipStartSeconds = boundedInteger(value.worshipStartSeconds, 0, 0, 599999);
   const worshipEndSeconds = value.worshipEndSeconds == null ? null : boundedInteger(value.worshipEndSeconds, null, 0, 599999);
   const fadeSeconds = (number) => Number.isFinite(Number(number)) ? Math.max(0, Math.min(10, Number(number))) : 1;
+  const worshipByDate = {};
+  if (isPlainObject(value.worshipByDate)) {
+    for (const day of Object.keys(value.worshipByDate).filter(DevotionalDate.isClassDay).sort().slice(-512)) {
+      const song = value.worshipByDate[day];
+      if (!isPlainObject(song)) continue;
+      const url = boundedString(song.worshipUrl, '', 4096);
+      const start = boundedInteger(song.worshipStartSeconds, 0, 0, 599999);
+      const end = boundedInteger(song.worshipEndSeconds, null, 0, 599999);
+      worshipByDate[day] = {
+        worshipUrl: url, worshipTitleUrl: url,
+        worshipTitle: sanitizeMediaTitle(song.worshipTitleUrl === url ? song.worshipTitle : ''),
+        worshipStartSeconds: start, worshipEndSeconds: end > start ? end : null,
+        worshipFadeInSeconds: fadeSeconds(song.worshipFadeInSeconds), worshipFadeOutSeconds: fadeSeconds(song.worshipFadeOutSeconds)
+      };
+    }
+  }
   const backgroundFile = isSafeBackgroundFileName(value.backgroundFile) ? value.backgroundFile : '';
   const book = Object.prototype.hasOwnProperty.call(BIBLE_GATEWAY_BOOKS, value.scriptureBook)
     ? value.scriptureBook : DEFAULT_CONFIG.scriptureBook;
@@ -1523,7 +1542,7 @@ function sanitizeConfig(input) {
     backgroundFile,
     fillMode,
     musicUrl: boundedString(value.musicUrl, '', 4096),
-    worshipUrl,
+    worshipUrl, worshipByDate,
     worshipStartSeconds,
     worshipEndSeconds: worshipEndSeconds !== null && worshipEndSeconds > worshipStartSeconds ? worshipEndSeconds : null,
     worshipFadeInSeconds: fadeSeconds(value.worshipFadeInSeconds),
@@ -2438,6 +2457,10 @@ function registerIpc() {
     catch (error) { return { error: error.message }; }
   });
   trustedHandle('presence:state', () => presenceManager.publicState());
+  trustedHandle('presence:retry', async () => {
+    if (!presenceManager.state.configured && presenceManager.state.retryPairing) await presenceManager.start();
+    return presenceManager.publicState();
+  });
   trustedHandle('presence:pair', async (settings) => {
     if (!isPlainObject(settings)) throw new Error('配對資料格式不正確');
     return presenceManager.pair(settings);
@@ -2642,6 +2665,7 @@ function configureRendererPermissions(ses) {
 }
 
 app.on('second-instance', () => {
+  if (!startupComplete) return;
   if (!mainWindow || mainWindow.isDestroyed()) {
     if (app.isReady()) createWindow().catch((error) => console.error('建立主視窗失敗：', error));
     return;
@@ -2952,16 +2976,23 @@ async function fetchLatestReleaseInfo() {
   };
 }
 app.whenReady().then(async () => {
+  storageStartup?.restoreName();
   if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(APP_ICON_PATH);
   configureRendererPermissions(session.defaultSession);
   DevotionalDate.configure((await readConfig()).preparationTime);
+  presenceManager.on('state', sendPresenceState);
+  // Only the initial check can relaunch. Verification and manual retries never
+  // restart the app or interrupt a projection.
+  if (storageStartup && !storageStartup.legacy && await presenceManager.start(true) === 'restarting') return;
+  startupComplete = true;
   setupAutoUpdater();
   registerIpc();
-  presenceManager.on('state', sendPresenceState);
   await ensureWritableYtDlp();
   await createWindow();
   if (LOCAL_TRIAL) openHostWindow();
-  presenceManager.start().catch((error) => console.warn('啟動主持台即時連線失敗：', error.message));
+  if (!storageStartup || storageStartup.legacy) {
+    presenceManager.start().catch(() => console.warn('啟動主持台即時連線失敗'));
+  }
   appUpdates.start();
   autoUpdateYtDlp().then((r) => { if (r && r.updated) console.log('yt-dlp 已更新至', r.to); });
   readConfig().then((cfg) => {

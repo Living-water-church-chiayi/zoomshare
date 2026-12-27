@@ -120,7 +120,8 @@ function chineseNumber(value) {
 }
 
 export function datePartsInTimeZone(date = new Date(), timeZone = 'Asia/Taipei') {
-  const { year, month, day } = DevotionalDate.dateParts(date, timeZone);
+  // The worker has already selected the class date. Honor explicit legacy dates, too.
+  const { year, month, day } = DevotionalDate.dateParts(date, timeZone, false);
   return { year, month, day };
 }
 

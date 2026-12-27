@@ -1,7 +1,6 @@
 import {
   applyMeetingMutation,
   constantTimeEqual,
-  datePartsInTimeZone,
   eventToMutation,
   hmacHex,
   normalizeMeetingNumber,
@@ -9,6 +8,7 @@ import {
 } from './shared.mjs';
 import { loadDailyBootstrap, loadSheetBootstrap } from './google-sheets.mjs';
 import Songs from '../../src/song-history.js';
+import DevotionalDate from '../../src/devotional-date.js';
 import AssignmentShared from '../../src/assignment-shared.js';
 
 const DIAGNOSTIC_EVENT_NAMES = new Set([
@@ -38,8 +38,7 @@ function randomToken(bytes = 32) {
 }
 
 function isoDateAt(date, timeZone = 'Asia/Taipei') {
-  const parts = datePartsInTimeZone(date, timeZone);
-  return `${String(parts.year).padStart(4, '0')}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  return DevotionalDate.dateKey(date, timeZone);
 }
 
 function requestedDay(request, env) {
@@ -47,7 +46,8 @@ function requestedDay(request, env) {
   const key = request.headers.get('x-reading-date');
   if (!key) return isoDateAt(new Date(), zone);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(new Date());
-  return key === today || key === shiftIsoDate(today, 1) ? key : '';
+  // Older clients still request calendar today/tomorrow, including weekends.
+  return key === today || key === shiftIsoDate(today, 1) || key === DevotionalDate.nextClassDay(today) ? key : '';
 }
 
 function shiftIsoDate(dateKey, days) {

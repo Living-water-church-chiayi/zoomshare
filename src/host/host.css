@@ -19,6 +19,8 @@ main { min-height: 100vh; }
 .setup-view h1 { margin: calc(24px * var(--host-display-scale, 1)) 0 calc(8px * var(--host-display-scale, 1)); font-size: calc(27px * var(--host-display-scale, 1)); }
 .setup-view > p { margin: 0 0 calc(26px * var(--host-display-scale, 1)); color: var(--muted); line-height: 1.65; font-size: calc(14px * var(--host-display-scale, 1)); }
 form { display: grid; gap: calc(17px * var(--host-display-scale, 1)); }
+#pairRecovery { padding: 14px; margin: 14px 0; border-radius: 12px; background: var(--primary-soft); }
+#pairRecovery p { margin: 0 0 8px; line-height: 1.6; }
 label { display: grid; gap: calc(7px * var(--host-display-scale, 1)); color: var(--muted); font-size: calc(13px * var(--host-display-scale, 1)); font-weight: 700; }
 input { width: 100%; min-width: 0; padding: calc(12px * var(--host-display-scale, 1)) calc(13px * var(--host-display-scale, 1)); border: 1px solid var(--line); border-radius: calc(11px * var(--host-display-scale, 1)); background: var(--paper); color: var(--ink); outline: 0; }
 input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus-ring); }

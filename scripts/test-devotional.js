@@ -185,6 +185,31 @@ test('daily bread checks the article date and reads the question and prayer in o
   await assert.rejects(dailyBread('2027-01-07',get,text), /尚未提供/);
 });
 
+test('Taipei class calendar skips Saturday through Monday and honors class locks', () => {
+  const dates = require('../src/devotional-date');
+  try {
+    for (const [day, before, after] of [
+      ['2026-12-25','2026-12-25','2026-12-29'], ['2026-12-26','2026-12-29','2026-12-29'],
+      ['2026-12-27','2026-12-29','2026-12-29'], ['2026-12-28','2026-12-29','2026-12-29'],
+      ['2026-12-29','2026-12-29','2026-12-30'], ['2026-12-30','2026-12-30','2026-12-31'],
+      ['2026-12-31','2026-12-31','2027-01-01'], ['2027-01-01','2027-01-01','2027-01-05'],
+      ['2027-12-31','2027-12-31','2028-01-04'], ['2028-02-28','2028-02-29','2028-02-29'],
+      ['2028-02-29','2028-02-29','2028-03-01']
+    ]) {
+      for (const time of ['09:15','10:00','12:00']) {
+        dates.configure(time);
+        const start = new Date(`${day}T${time}:00+08:00`);
+        assert.equal(dates.dateKey(new Date(+start - 1)), before);
+        assert.equal(dates.dateKey(start), after);
+      }
+    }
+    assert.equal(dates.dayLabel(new Date('2026-12-27T03:00Z')), '下次上課');
+    assert.equal(dates.dayLabel(new Date('2026-12-28T04:00Z')), '明天');
+    dates.lock('2027-01-01');
+    assert.equal(dates.dateKey(new Date('2027-01-02T12:00Z')), '2027-01-01');
+  } finally { dates.lock(''); dates.configure('17:30'); }
+});
+
 test('custom preparation times and live date lock across the year boundary', () => {
   const dates = require('../src/devotional-date');
   try {

@@ -142,6 +142,7 @@ async function run() {
       cfg.worshipUrl = '';
       fillBookSelect();
       setupSettingsTabs();
+      setupSongDays();
       $('btnSettings').focus();
       openSettings('media');
     `);

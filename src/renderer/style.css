@@ -1584,6 +1584,10 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
   overflow-wrap: anywhere; line-height: 1.45;
 }
 .video-state { margin: -6px 0 15px; font-size: 13px; font-weight: 650; }
+.settings .song-preparation { padding: 12px; background: var(--soft); border-radius: 12px; margin-bottom: 16px; }
+.settings .song-preparation label { margin: 0 0 5px; color: var(--settings-accent); }
+.settings #songDay { min-width: 0; flex: 1; margin: 0; }
+.settings #songDefault { border: 0; background: transparent; color: var(--settings-accent); text-decoration: underline; padding: 5px 0 0; font: inherit; font-size: 12px; cursor: pointer; }
 .video-state:has(.has-error) { background: #fff0ef; }
 #retryVideo, #editTrial {
   border: 0; border-radius: 8px; padding: 7px 11px; flex: none; color: white;
