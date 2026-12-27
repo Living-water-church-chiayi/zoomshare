@@ -246,7 +246,6 @@ function renderConsole(derived) {
   const currentIndex = active ?? slots[0];
   if (currentIndex !== undefined) readingSlot = slotOf(currentIndex);
   lastPage = page;
-  const book = $('utmostServiceTitle').textContent;
   $('stagePage').textContent = (kind === 'scripture' ? '經文 · ' : '投影中 · ') + '第 ' + stage.page + ' / ' + stage.pages + ' 頁';
   const choices = $('stageChoices');
   choices.replaceChildren();
@@ -263,17 +262,26 @@ function renderConsole(derived) {
   const continues = current && stage.page < stage.pages && (kind === 'scripture'
     ? stage.nextReader === readingSlot + 1
     : stage.nextParagraph >= current.startParagraph && stage.nextParagraph <= current.endParagraph);
-  let after;
-  if (continues) {
-    after = '下一頁續讀';
-  } else if (next >= 0 && slots.includes(next)) {
-    after = selected[kind][slotOf(next)] ? '接著由 ' + readerName(next) + ' 朗讀' : '下一段待安排';
-  } else if (next >= 0) {
-    after = '接著讀 ' + segments[next].label + ' · ' + readerName(next);
-  } else if (kind === 'scripture') {
-    after = '接著讀' + book + ' · ' + name('utmost', 0);
-  } else {
-    after = stage.page === stage.pages ? '最後一頁' : '下一頁續讀';
+  const nextKind = next >= 0 ? kind : kind === 'scripture' ? 'utmost' : null;
+  const nextSlot = next >= 0 ? slotOf(next) : 0;
+  const nextId = nextKind && selected[nextKind][nextSlot];
+  const handoff = current && !continues && selected[kind][readingSlot] && nextId && nextId !== selected[kind][readingSlot];
+  const notice = $('stageNext');
+  notice.textContent = '';
+  notice.removeAttribute('aria-label');
+  // Mark the existing name rather than repeating it in a separate line.
+  const nextButton = onArticle
+    ? $('utmostAssignments').querySelector(`[data-index="${nextSlot}"] .reading-pick`)
+    : choices.children[slots.indexOf(next)];
+  if (handoff && nextButton) {
+    nextButton.classList.add('reading-handoff');
+    nextButton.setAttribute('aria-description', '接續朗讀');
+  } else if (!onArticle && handoff) {
+    notice.textContent = '→ ' + name(nextKind, nextSlot);
+    notice.setAttribute('aria-label', `接續朗讀，${name(nextKind, nextSlot)}`);
+  } else if (!onArticle && continues) {
+    notice.textContent = '續讀';
+    notice.setAttribute('aria-label', '下一頁續讀');
   }
   if (onArticle) {
     // A reader's assigned range can span multiple projection pages.
@@ -284,15 +292,12 @@ function renderConsole(derived) {
     });
     const activeCards = visible.filter(card => current && Number(card.dataset.index) >= current.index && Number(card.dataset.index) <= current.last);
     for (const card of activeCards) card.setAttribute('aria-current', 'step');
-    if (activeCards.length && after !== '最後一頁') {
-      const hint = document.createElement('div');
-      hint.className = 'reading-handoff';
-      hint.setAttribute('role', 'status');
-      hint.textContent = after;
-      activeCards.at(-1).append(hint);
+    if (activeCards.length && continues) {
+      const button = activeCards.at(-1).querySelector('.reading-pick');
+      button.classList.add('reading-continues');
+      button.setAttribute('aria-description', '下一頁續讀');
     }
   }
-  $('stageNext').textContent = onArticle ? '' : current ? after : '等待分段';
   $('stageFinish').hidden = kind !== 'utmost' || stage.page !== stage.pages;
 }
 

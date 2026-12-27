@@ -167,7 +167,7 @@ async function run() {
   assert.equal(await evaluate("document.querySelectorAll('.console-header svg, input[type=search]').length"), 0);
   assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
   assert.deepEqual(await window.webContents.executeJavaScript(
-    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.firstChild.textContent)"
+    "Array.from(document.querySelectorAll('#utmostAssignments .reader-scope'), el => el.textContent)"
   ), ['第 1–2 段','第 3 段','第 4 段','第 5 段']);
   assert.deepEqual(await window.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('#utmostAssignments .assignment-amount'), el => el.textContent)"
@@ -181,7 +181,7 @@ async function run() {
   const handoff = await window.webContents.executeJavaScript(`({
     summary: document.getElementById('utmostParagraphSummary').textContent,
     badges: Array.from(document.querySelectorAll('#utmostAssignments .reader-ordinal'), el => el.textContent),
-    labels: Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.firstChild.textContent),
+    labels: Array.from(document.querySelectorAll('#utmostAssignments .reader-scope'), el => el.textContent),
     book: $('utmostServiceTitle').textContent, unitHidden: $('readingUnit').hidden,
     cards: $('utmostAssignments').textContent
   })`);
@@ -372,7 +372,7 @@ async function run() {
   };
   window.webContents.send('stage:state', { ...stage, readers: [1], nextReader: 1 });
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(await evaluate("$('stageNext').textContent"), '下一頁續讀');
+  assert.equal(await evaluate("$('stageNext').textContent"), '續讀');
   window.webContents.send('stage:state', stage);
   await new Promise(resolve => setTimeout(resolve, 80));
   const results = await window.webContents.executeJavaScript(`(() => {

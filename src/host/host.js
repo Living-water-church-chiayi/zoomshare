@@ -280,7 +280,8 @@ function renderAssignmentCards(kind, segments, derived) {
         const replace = document.createElement('button');
         replace.type = 'button';
         replace.className = 'replace-reader';
-        replace.textContent = '改由 ' + replacement.name + ' 讀';
+        replace.textContent = '換成 ' + replacement.name;
+        replace.setAttribute('aria-label', `將${segment.label}改派給${replacement.name}`);
         replace.onclick = event => {
           event.stopPropagation();
           activeSlots[kind] = index;
@@ -306,7 +307,8 @@ function renderAssignmentCards(kind, segments, derived) {
       card.classList.add('reading-card');
       trigger.type = 'button';
       trigger.className = 'reading-pick';
-      trigger.setAttribute('aria-label', `${segment.label}，${name.textContent}`);
+      const amount = Number.isFinite(segment.characters) ? `，${segment.characters} 字` : '';
+      trigger.setAttribute('aria-label', `${segment.label}${amount}，${name.textContent}`);
       trigger.append(name);
       card.append(range, trigger);
     } else card.append(range, name);
@@ -314,7 +316,7 @@ function renderAssignmentCards(kind, segments, derived) {
       const amount = document.createElement('span');
       amount.className = 'assignment-amount';
       amount.textContent = `${segment.characters} 字`;
-      if (reading) range.append(amount);
+      if (reading) card.append(amount);
       else name.appendChild(amount);
     }
     card.appendChild(details);
@@ -640,6 +642,7 @@ function activateAssignment(event) {
     selected[kind][index] = '';
     activeSlots[kind] = index;
     renderState(currentState);
+    if (kind === 'utmost') $('utmostAssignments').querySelector(`[data-index="${index}"] .reading-pick`)?.focus({ preventScroll: true });
     saveAssignments();
     return;
   }

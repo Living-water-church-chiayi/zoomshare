@@ -132,9 +132,14 @@ async function run() {
   const part = i => host.click(`#utmostAssignments .assignment-card:nth-child(${i})`);
   const pick = i => host.click(`#utmostEligibleList [data-member-id=u${i}]`);
   const next = () => host.js(`document.querySelector('.reading-handoff')?.textContent || ''`);
+  async function checkContinuation() {
+    assert.equal(await next(), '');
+    assert.equal(await host.js(`document.querySelector('.reading-continues')?.getAttribute('aria-description')`), '下一頁續讀');
+  }
   async function checkPicker() {
     const html = await host.js(`$('utmostGroup').innerHTML`);
     assert.doesNotMatch(html, /reading-text|expand-paragraph|看全文/);
+    assert.doesNotMatch(await host.js(`$('consoleView').textContent`), /接著由|接著讀|下一頁續讀/);
     for (const text of material.body.split('\n\n')) {
       assert.ok(!html.includes(text.slice(0, 6)) && !html.includes(text.slice(-6)), 'Host must omit article snippets');
     }
@@ -154,8 +159,9 @@ async function run() {
   const stats = async ids => {
     const result = await service.assignmentSummary('demo', date);
     assert.deepEqual(result.currentAssignment.utmost, ids);
-    assert.equal(Object.keys(result.memberStats).length, new Set(ids).size);
-    for (const id of ids) assert.equal(result.memberStats[id].totalCount, 1);
+    const assigned = new Set(ids.filter(Boolean));
+    assert.equal(Object.keys(result.memberStats).length, assigned.size);
+    for (const id of assigned) assert.equal(result.memberStats[id].totalCount, 1);
   };
   const project = async () => {
     screen = await open('renderer', 405, 720);
@@ -183,11 +189,11 @@ async function run() {
   assert.equal(await next(), '');
   await part(2); await pick(1); await stats(['u0','u1','u0']);
   await part(1);
-  assert.equal(await next(), '接著由 林平安 朗讀');
+  assert.equal(await next(), '林平安');
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 2);
   await showArticle('split',400,840,'1'); await screen.capture('split-screen');
   await part(2);
-  assert.equal(await next(), '接著由 王小明 朗讀');
+  assert.equal(await next(), '王小明');
   await host.capture('return');
   await host.click('#undoPick'); await stats(aaa);
   await checkPicker();
@@ -209,12 +215,12 @@ async function run() {
   await project();
   assert.equal(stage.pages, 2);
   assert.deepEqual(await labels(), ['第 1 段']);
-  assert.equal(await next(), '下一頁續讀');
+  await checkContinuation();
   await showArticle('page1',400,840,'1'); await screen.capture('page1-screen');
   host.wc.sendInputEvent({type:'keyDown', keyCode:'Right'});
   host.wc.sendInputEvent({type:'keyUp', keyCode:'Right'});
   await host.until(`projection.page === 2`);
-  assert.equal(await next(), '接著由 林平安 朗讀');
+  assert.equal(await next(), '林平安');
   assert.deepEqual(await labels(), ['第 2 段（續）','第 3 段']);
   assert.deepEqual(await screen.js('flowPages.flatMap(p=>p.paragraphs)'), paragraphs);
   assert.equal(await screen.js('flowContentOverflows()'), false);
@@ -253,7 +259,7 @@ async function run() {
   host.wc.sendInputEvent({type:'keyDown', keyCode:'Right'});
   host.wc.sendInputEvent({type:'keyUp', keyCode:'Right'});
   await host.until(`projection.page === 2`);
-  assert.equal(await next(), '下一頁續讀');
+  await checkContinuation();
   assert.equal(await screen.js('flowContentOverflows()'), false);
   await screen.capture('long-screen');
   console.log('PASS full text only on projection, exact paragraph numbers and multi-page single paragraph');
@@ -272,6 +278,62 @@ async function run() {
   assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`),four);
   await screen.capture('utmost-group-screen');
   console.log('PASS two original paragraphs within a single pre-planned reading range');
+  const distinct = [...paragraphs, '願我們帶著這份平安走進人群，在需要的地方付出時間與關心。願每個人都能感受到從神而來的盼望和力量。'];
+  for (const manual of [false, true]) {
+    screen.win.destroy(); screen = null; stage = null;
+    await manager.saveAssignments({date,scripture:[],utmost:[]});
+    const body = distinct.join('\n\n');
+    const key = manual ? 'manual' : 'utmost';
+    material = {ok:true, dateKey:date, label:manual ? '嚴肅會禱告手冊' : '竭誠獻上', title:manual ? '下冊第15天' : '和好的一步', body};
+    if (manual) material.entries = [{id:material.title,title:'晨間禱告',sections:[{name:'正文',text:body}]}];
+    await reopen();
+    async function grid(name, width, scale) {
+      await showArticle(key+'-'+name, width, width===320?700:820, scale);
+      assert.equal(await host.js(`document.querySelector('.host-clock-bar #todaySharingName').textContent`),roster.at(-1).name);
+      assert.ok(await host.js(`(() => {
+        const y=$('todaySharingName').getBoundingClientRect().y;
+        window.scrollTo(0,document.body.scrollHeight);
+        const sticky = Math.abs($('todaySharingName').getBoundingClientRect().y-y)<1;
+        window.scrollTo(0,0);
+        return sticky && y < $('utmostAssignments').getBoundingClientRect().y;
+      })()`));
+      const boxes = await host.js(`[...document.querySelectorAll('.reading-card')].map(card=>{
+        const r=card.getBoundingClientRect();
+        const parts=[...card.querySelectorAll('.reader-scope,.assignment-amount,.reading-pick,.clear-assignment')];
+        return {x:r.x,y:r.y,label:parts[0].textContent,
+          fits:parts.every(p=>p.scrollWidth<=p.clientWidth+1 && p.getBoundingClientRect().right<=r.right),
+          separated:parts[1].getBoundingClientRect().right<=parts[2].getBoundingClientRect().left};
+      })`);
+      assert.deepEqual(boxes.map(b=>b.label),['第 1 段','第 2 段','第 3 段','第 4 段']);
+      assert.ok(boxes.every(b=>b.fits && b.separated),JSON.stringify(boxes));
+      assert.ok(boxes[0].x < boxes[1].x && boxes[0].y === boxes[1].y && boxes[2].y === boxes[3].y && boxes[2].y > boxes[0].y && boxes[0].x===boxes[2].x);
+    }
+    await grid('empty',320,'1');
+    await host.js(`document.querySelector('${first} .reading-pick').focus()`);
+    host.wc.sendInputEvent({type:'keyDown',keyCode:'Return'});
+    host.wc.sendInputEvent({type:'keyUp',keyCode:'Return'});
+    await host.until(`document.activeElement.matches('${first} .reading-pick')`);
+    await host.click('#joinPick'); await part(1); await part(2); await pick(0);
+    await part(3); await pick(1); await part(4); await pick(2);
+    await stats(['u0','u0','u1','u2']);
+    await grid('assigned-xl',400,'1.24');
+    await project();
+    await part(1);
+    assert.equal(await next(),'林平安');
+    assert.equal(await host.js(`document.querySelector('.reading-handoff').getAttribute('aria-description')`),'接續朗讀');
+    assert.match(await host.js(`getComputedStyle(document.querySelector('.reading-handoff'),'::before').content`),/→/);
+    await grid('live',400,'1');
+    await grid('live-xl',400,'1.24');
+    await grid('narrow',320,'1');
+    await grid('narrow-xl',320,'1.24');
+    await host.click('#utmostAssignments .assignment-card:nth-child(3) .clear-assignment');
+    await stats(['u0','u0','','u2']);
+    assert.equal(await next(),'');
+    await host.click('#undoPick');
+    await stats(['u0','u0','u1','u2']);
+    assert.equal(await next(),'林平安');
+    console.log('PASS',key,'four cards at standard/XL, 320/400, focus, handoff, clear and undo');
+  }
   assert.deepEqual(errors, []);
   const trial = new PresenceManager({localTrial:true});
   await trial.saveAssignments({date, scripture:[], utmost:aaa});
