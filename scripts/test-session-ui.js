@@ -171,6 +171,7 @@ async function run() {
   assert.ok(finishOld);
   await changeSong('ccccccccccc');
   await until("$('videoStatus').textContent.includes('測試斷線') && !$('retryVideo').hidden");
+  assert.ok(await js("$('tryIn').disabled && $('tryOut').disabled"));
   finishOld({ok:true});
   await wait(80);
   assert.equal(stage.video,'下載失敗');
@@ -179,6 +180,7 @@ async function run() {
   available = true;
   await js("$('retryVideo').click()");
   await until("$('videoStatus').textContent === '已備妥'");
+  assert.ok(await js("!$('tryIn').disabled && !$('tryOut').disabled"));
   assert.deepEqual(await js(`(() => {
     videoDuration = 8; updateRangeTracks();
     $('startTrack').value = '2'; $('startTrack').dispatchEvent(new Event('input'));
@@ -255,7 +257,16 @@ async function run() {
   };
   const view = () => js("[songDay, $('inWorshipTitle').value, readWorshipTime('worshipStart'), readWorshipTime('worshipEnd')]");
   const tue = ['2026-12-29','清晨的讚美',12,192], wed = ['2026-12-30','恩典之路',23,205];
+  // Sunday evening in Taipei. Check the week spanning two calendar years.
+  const shownDays = () => js("Array.from($('songWeek').children, button => button.dataset.date)");
+  const clickDay = index => js(`$('songWeek').children[${index}].click()`);
+  assert.deepEqual(await shownDays(), [tue[0],wed[0],'2026-12-31','2027-01-01']);
+  await clickDay(1);
+  await clickDay(0);
   await setSong(...tue.slice(1));
+  assert.equal(await js("$('songWeek').firstChild.getAttribute('aria-pressed')"),'true');
+  assert.equal(await js("$('songWeek').firstChild.lastChild.textContent"), tue[1]);
+  assert.equal(cfg.worshipByDate[wed[0]], undefined);
   await example('tue');
   await pick(wed[0]);
   await setSong(...wed.slice(1));
@@ -272,8 +283,16 @@ async function run() {
   await restart();
   await js("openSettings('media')");
   assert.deepEqual(await view(),tue);
-  await pick(wed[0]);
+  await clickDay(1);
   assert.deepEqual(await view(),wed);
+  assert.match(await js("$('currentMeeting').textContent"), /12\/29/);
+  await js("$('dailyLink').click()");
+  assert.equal(await js("$('settingsDaily').hidden"), false);
+  await js("$('settingsTabMedia').click()");
+  assert.deepEqual(await view(),wed);
+  await pick('2027-01-05');
+  assert.deepEqual(await shownDays(), ['2027-01-05','2027-01-06','2027-01-07','2027-01-08']);
+  await pick(wed[0]);
   await example('restart');
   await pick('2026-12-31');
   delayedTitle = true;
@@ -289,6 +308,7 @@ async function run() {
   assert.deepEqual(await view(),tue);
   await js("setLiveStep('cover')");
   assert.deepEqual(await view(),wed);
+  assert.equal(await js("$('songWeek').firstChild.disabled"),true);
   assert.equal(await js('currentWorshipAnnouncement().title'),wed[1]);
   assert.equal(JSON.stringify(history),weekly);
   wc.debugger.detach();

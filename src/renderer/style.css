@@ -210,6 +210,28 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 .cover-unit { display: inline-block; max-width: 100%; }
 .reading > div:not(:first-child) { text-wrap: balance; }
 
+/* Original dawn landscape is used only before a custom background is chosen. */
+.canvas.no-background { background: #fff5e8 url('images/daybreak.svg') center / cover; }
+.canvas.no-background::after, .canvas.no-background .bg-image::after { display: none; }
+.canvas.no-background :is(.overlay-top, .overlay-bottom) { left: 6cqw; color: #302744; }
+.canvas.no-background .overlay-top { gap: 1.25cqh; }
+.no-background .title1 { display: grid; gap: 2.2cqh; font: 700 6.75cqw/1.14 var(--serif); }
+.no-background .title1 .date {
+  display: flex; width: fit-content; padding: 0; color: #784822; background: none;
+  font: 680 3.2cqw/1 var(--ui); letter-spacing: .045em;
+}
+.no-background .date::after { content: ''; width: 5cqw; height: .2cqw; margin-left: 1.3cqw; background: #aa7849; }
+.no-background .title2, .no-background .title3 { font: 600 3.85cqw/1.14 var(--ui); margin-top: 0; }
+.no-background .title2 { margin-top: 1.4cqh; }
+.no-background .overlay-bottom {
+  bottom: 16cqh; width: 58cqw; border: 0; background: none; box-shadow: none; padding: 0;
+}
+.no-background .scripture-label { color: #784822; font-size: 2.15cqw; }
+.no-background .reading { font: 700 3.15cqw/1.3 var(--serif); }
+.no-background .reading > div:first-child { font-size: 1.2em; }
+.no-background .overlay-bottom:has(.reading div:nth-child(3), .cover-unit) .reading { font-size: 2.3cqw; }
+.no-background .overlay-bottom:has(.reading div:nth-child(4)) { bottom: 12cqh; }
+
 .flow-screen {
   position: absolute;
   inset: 0;
@@ -1615,3 +1637,142 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
   .settings .worship-time-inputs input { min-width: 2.3em; }
   #rangeDuration { display: block; float: none; margin-top: 4px; }
 }
+
+/* Fixed navigation, scrollable controls. Only the operator's views follow hostTheme. */
+.settings-backdrop { background: #22192f63; backdrop-filter: blur(9px); }
+.settings {
+  --pad: clamp(14px, 2vw, 26px);
+  --gap: clamp(10px, 1.45vw, 20px);
+  --caption: clamp(13px, 1.12vw, 15px);
+  --body: clamp(14px, 1.25vw, 17px);
+  inset: 0; margin: auto; width: min(1060px, 96vw); max-width: none; height: min(720px, 94vh);
+  display: grid; grid-template-columns: 18% minmax(0,1fr); grid-template-rows: auto 1fr auto;
+  background: var(--wash); border-radius: 20px; border: 0;
+  font-size: var(--body); font-variant-numeric: tabular-nums; transition: none;
+}
+.settings .settings-head { grid-column: 1/-1; min-height: 58px; padding: 9px 62px 9px var(--pad); border-bottom: 1px solid var(--line); background: var(--paper); }
+.settings-head > div { display: flex; gap: 12px; align-items: center; flex: 1; }
+.settings .settings-head h2 { flex: none; font-size: 21px; }
+.settings .settings-head p { font-size: var(--caption); margin: 0 0 0 auto; }
+.settings .settings-head .close { inset: 50% 14px auto auto; width: 32px; height: 32px; transform: translateY(-50%); }
+#retrySave { flex: none; }
+.settings .settings-tabs { grid-column: 1; display: flex; flex-direction: column; gap: 5px; margin: 0; padding: var(--pad) 12px; background: transparent; }
+.settings .settings-tabs button { text-align: left; padding: 10px; font-size: var(--body); }
+.settings-tabs button svg { width: 1.15em; height: 1.15em; margin-right: 8px; vertical-align: -.2em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.settings .settings-tabs button[aria-selected=true] { background: var(--primary); color: white; box-shadow: none; }
+.settings .settings-tabs button:hover:not([aria-selected=true]) { background: var(--primary-soft); }
+#dailyLink {
+  display: grid; text-align: left; gap: 5px; margin: 12px; padding: 14px 10px;
+  font: 500 var(--caption)/1.5 var(--ui); color: var(--primary); cursor: pointer;
+  border: 0; border-radius: 10px; background: var(--primary-soft); overflow-wrap: anywhere;
+}
+#dailyLink strong { font-size: var(--body); color: var(--ink); }
+#dailyLink::after { content: '每日內容 ›'; margin-top: 3px; font-weight: 650; }
+#dailyLink:hover { box-shadow: 0 0 0 2px var(--primary); }
+.settings-body {
+  grid-column: 2; grid-row: 2/-1; min-width: 0; padding: var(--pad); scroll-padding: 15px;
+  background: var(--paper); border-left: 1px solid var(--line);
+}
+.settings :is(label, .settings-group-label, .settings-disclosure > summary),
+.settings #inWorshipUrl, .settings #inMusicUrl, .settings :is(input[type=text],input[type=number],textarea,select) { font-size: var(--body); }
+.settings :is(.field-note,.optional-label,.hint,.worship-time-label,.worship-time-inputs span), .settings #weeklySummary { font-size: var(--caption); }
+.settings legend, .settings .day-controls label { font-size: 1.25em; font-weight: 700; color: var(--ink); }
+.settings :is(fieldset, label) { margin-bottom: var(--gap); }
+.settings :is(input[type=text],textarea,select), .settings .paste-btn { padding: 8px 10px; min-height: 36px; margin-top: 6px; border-radius: 8px; }
+.settings :is(.url-row input[type=text], .paste-btn) { margin-top: 0; }
+.settings .short-actions button, .settings .paste-btn, .settings .full-btn { font-size: var(--caption); min-height: 32px; }
+.settings .song-preparation { margin: 0; padding: 0; }
+.day-controls, .day-description, .week-choice { display: flex; align-items: center; gap: 10px; }
+.day-controls { margin-bottom: 12px; }
+.settings .day-controls label { margin: 0 auto 0 0; }
+.settings #settingsMedia > fieldset { border: none; padding: 0; margin: 0; }
+.settings #backgroundMusicSettings > summary { background: none; padding: 0; font-size: var(--body); min-height: 34px; }
+.settings #songDay { width: auto; flex: none; font-size: var(--caption); font-weight: 550; min-height: 32px; max-width: 53%; padding: 6px 8px; }
+.day-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.day-strip button {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: baseline; gap: 5px; text-align: center;
+  border: 1px solid transparent; border-radius: 11px; background: var(--wash); padding: 12px;
+  color: var(--muted); font: 550 var(--caption)/1.3 var(--ui); cursor: pointer;
+}
+.day-strip button strong { color: var(--ink); font-size: 1.34em; font-weight: 700; }
+.day-strip button small { font-size: inherit; }
+.day-strip button > :last-child { grid-column: 1/-1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.day-strip button:is(:hover:enabled,[aria-pressed=true]) { border-color: var(--primary); }
+.day-strip button:not(:disabled) strong { white-space: nowrap; }
+.day-strip button[aria-pressed=true] { color: var(--primary); background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary); }
+.day-strip button[aria-pressed=true] small::before { content: '✓ '; }
+.day-strip button:disabled { opacity: .6; }
+.day-description { min-height: 42px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.settings #songDayHint { margin: 0; }
+.settings #songDefault, #songToday { flex: none; margin-left: auto; min-height: 30px; font: 600 var(--caption) var(--ui); padding: 0; background: none; border: 0; color: var(--primary); cursor: pointer; }
+.song-editor, #settingsDaily:not([hidden]), #settingsGeneral:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--pad); align-items: start; }
+.song-editor > div { min-width: 0; }
+.settings .settings-group-label { margin: 0 0 8px; }
+.settings #rangeDuration { font-size: var(--caption); }
+.settings #rangeTracks label { font-size: var(--caption); }
+.settings .worship-range-row { gap: 10px; }
+.settings .worship-time-inputs { margin-top: 5px; padding: 0 5px; gap: 2px; }
+.settings .worship-time-inputs input { min-width: 0; font-size: 18px; padding-block: 7px; font-weight: 650; }
+.settings .worship-time .field-note { margin: 5px 0 10px; }
+.settings .worship-time .short-actions { gap: 4px; }
+.settings .worship-time .short-actions button { padding: 4px 1px; font-size: 13px; }
+.settings .video-state { padding: 0; min-height: 26px; font-size: var(--caption); background: none; }
+.settings .video-state:has(.has-error) { padding: 6px; background: #fff0ef; }
+.week-choice { justify-content: space-between; margin-block: 10px; }
+.settings #weeklySummary { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+#songConfirm { border: none; padding: 10px 13px; font: 650 var(--caption) var(--ui); cursor: pointer; flex: none; border-radius: 8px; }
+#songConfirm:disabled { opacity: .55; }
+.settings .preview-actions button { font-size: var(--caption); border-color: var(--line); background: var(--primary-soft); }
+.preview-actions button::before { content: '▶ '; font-size: .8em; }
+.settings :is(#songs, #worshipAdvanced) > summary { background: none; padding: 0; font-size: var(--body); }
+#worshipAdvanced { margin-top: 8px; }
+.settings-reading-preview { border: 0; margin-top: 0; font-size: var(--caption); }
+#settingsDaily fieldset { border: none; margin: 0; }
+#preparationTime { padding: 6px; font-size: var(--caption); background: var(--wash); border: 1px solid var(--line); border-radius: 7px; }
+@media (max-width: 1130px) {
+  .day-strip button { padding-inline: 8px; gap: 4px; }
+  .day-strip button strong { font-size: 1.15em; }
+}
+@media (max-width: 1000px), (max-height: 560px) {
+  .settings { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0,1fr); width: 100vw; height: 100vh; border-radius: 0; }
+  .settings .settings-head { grid-row: 1; min-height: 44px; padding-block: 5px; }
+  .settings .settings-tabs { grid-row: 2; flex-direction: row; padding: 5px var(--pad); }
+  .settings .settings-tabs button { flex: 1; text-align: center; min-height: 30px; padding: 4px; }
+  .settings-body { grid-row: 3; grid-column: 1; padding-block: 10px; border: 0; }
+  #dailyLink { display: none; }
+  .day-strip button { padding: 9px; }
+  .day-controls { margin-bottom: 6px; }
+  .day-description { margin-bottom: 10px; min-height: 34px; }
+}
+@media (min-width: 731px) and (max-width: 1000px) {
+  .day-strip button > :last-child { display: none; }
+}
+@media (max-width: 730px) {
+  .song-editor, #settingsDaily:not([hidden]), #settingsGeneral:not([hidden]) { grid-template-columns: minmax(0,1fr); }
+  .day-strip button { grid-template-columns: auto 1fr; padding: 7px; }
+  .day-strip button small { grid-column: 1/-1; }
+  .day-strip button > :last-child { display: none; }
+  .day-strip button strong { font-size: 1.1em; }
+  .settings .day-controls label { font-size: var(--body); }
+  .day-description { flex-wrap: wrap; gap: 2px; padding-block: 4px; }
+  .settings .settings-head h2 { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) { .settings, .settings *, .settings-backdrop { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-transparency: reduce) { .settings-backdrop { backdrop-filter: none; background: #292638; } }
+
+/* Portrait projection keeps the original 405 × 720 measuring surface. */
+.flow-screen:is([data-step="scripture"], [data-step="utmost"]) {
+  --paper: #fffdf8; --ink: #211d32; --brand: #5d437c; --muted: #514860; --primary: #413258;
+}
+.flow-screen[data-step="scripture"] .flow-topbar { background: #392d50; color: white; }
+.flow-page-info { color: white; font-size: 1.95cqh; opacity: .78; }
+.flow-page-info::after { background: linear-gradient(90deg,#ffdfa4 var(--flow-page-progress),#ffffff50 var(--flow-page-progress)); }
+.flow-screen[data-step="scripture"] .flow-content { margin: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); }
+.scripture-reader { font-size: 1.9cqh; padding-block: .42cqh; }
+.scripture-reader::after, .scripture-chapter::after { background: #c6bed2; }
+.scripture-verse-number { border-radius: .75cqh; box-shadow: none; font-size: 2.15cqh; }
+.scripture-verse-text { font-size: calc(3.25cqh * var(--flow-font-scale)); line-height: 1.5; }
+.utmost-sheet:not(.material-sheet):has(.utmost-reader-guide) { --utmost-text-size: calc(2.5cqh * var(--utmost-scale)); color: var(--ink); }
+.utmost-sheet:not(.material-sheet) .utmost-verse-card { background: #f2eef7; }
+.utmost-sheet:not(.material-sheet) .reader-cue { background: #eeeaf5; color: #413258; }
+.utmost-sheet:not(.material-sheet) .reader-ordinal { background: #413258; }

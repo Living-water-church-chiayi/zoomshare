@@ -8,6 +8,18 @@ let swapping = false;
 let swapFirst = null;
 let prepKey = '';
 let stageRoster;
+let serviceKind = 'scripture';
+
+function showService(kind) {
+  if (kind !== serviceKind && swapping) $('swapPick').click();
+  serviceKind = kind;
+  for (const item of ['scripture','utmost']) {
+    const visible = kind === item;
+    $(item + 'Group').hidden = !visible;
+    $(item === 'scripture' ? 'showScripture' : 'showUtmost').setAttribute('aria-pressed', String(visible));
+  }
+  $('serviceProgress').textContent = kind === 'scripture' ? '經文分段' : '教材朗讀';
+}
 
 function clearEdits() {
   previousPick = null;
@@ -59,6 +71,12 @@ function setupDisplayOption(id, apply) {
 }
 
 function setupConsole() {
+  $('showScripture').onclick = () => showService('scripture');
+  $('showUtmost').onclick = () => showService('utmost');
+  // Account for live cues and updates when tabbing through a short window.
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.scrollPaddingTop = `${entry.target.offsetHeight + 8}px`;
+  }).observe(document.querySelector('.host-clock-bar'));
   setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
   setupDisplayOption('hostSize', updateHostDisplayScale);
   for (const kind of ['scripture', 'utmost']) {
@@ -100,7 +118,8 @@ function renderPreparation(stage) {
   const state = currentState;
   const day = taipeiDateKey();
   const label = DevotionalDate.dayLabel();
-  $('hostDay').textContent = (stage?.locked ? '聚會中 ' : label === '今天' ? '今天 ' : '預備' + label + ' ') + day;
+  $('hostDay').textContent = (stage?.locked ? '聚會中' : label === '今天' ? '今天' : '預備聚會') + ' · ' + day.slice(5).replace('-', '/');
+  $('hostDay').title = day;
   if (!stage || stage.date !== day) {
     $('prepSummary').textContent = '等待更新 ' + day + ' 的內容';
     $('prepList').replaceChildren();
@@ -111,7 +130,7 @@ function renderPreparation(stage) {
   const checks = [
     ['經文', stage.scripture || '尚未取得', !!stage.scripture],
     ['敬拜', [stage.title, stage.video].filter(Boolean).join(' · '), stage.video === '已備妥'],
-    ['教材', stage.material || '尚未取得', !!stage.material],
+    ['教材', stage.material?.replace(/^《?竭誠獻上》?・?/, '') || (stage.material ? '已備妥' : '尚未取得'), !!stage.material],
     ['分享', sharer || '尚未排定', !!sharer],
     ['名單', (state.roster?.length || 0) + ' 人', !!state.roster?.length]
   ];
@@ -125,7 +144,8 @@ function renderPreparation(stage) {
   const prep = $('prep');
   if (key !== prepKey) prep.open = !stage.locked && !stage.rest && !!issues.length;
   prepKey = key;
-  $('prepSummary').textContent = stage.rest ? stage.material : issues.length ? '預備檢查 · ' + issues.length + ' 項待確認' : '預備完成 · 5 項已確認';
+  prep.classList.toggle('attention', !stage.rest && issues.length > 0);
+  $('prepSummary').textContent = stage.rest ? stage.material : issues.length ? issues.length + ' 項待確認' : '✓ 預備完成';
   $('prepRetry').disabled = !!stage.locked;
   $('prepList').replaceChildren();
   if (!stage.rest) for (const [name, value, ok] of [...issues, ...checks.filter(item => item[2])]) {
@@ -146,9 +166,13 @@ function renderConsole(derived) {
   const name = (kind, i) => derived.membersById.get(selected[kind][i])?.name || '待安排';
   const order = [];
   for (const kind of ['scripture', 'utmost']) {
+    const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
+    const slots = segments.flatMap((s, i) => s.active === false ? [] : [selected[kind][i]]);
+    $(kind + 'Count').textContent = slots.length ? `${slots.filter(Boolean).length} / ${slots.length}` : '';
     if (selected[kind].some(Boolean)) order.push((kind === 'scripture' ? '經文 ' : '教材 ') +
       selected[kind].map((id, i) => id ? name(kind, i) : '＿').join(' → '));
   }
+  showService(serviceKind);
   $('orderSummary').textContent = rest ? '' : order.join('\n');
   const kind = stage?.step;
   const reading = ['scripture','utmost'].includes(kind) && stage.page > 0 && !rest;
@@ -165,7 +189,7 @@ function renderConsole(derived) {
   const page = stage.date + '/' + kind + '/' + stage.page;
   if (page !== lastPage || !slots.includes(readingSlot)) readingSlot = slots[0];
   lastPage = page;
-  $('stagePage').textContent = (kind === 'scripture' ? '經文' : materialName) + ' · 第 ' + stage.page + ' / ' + stage.pages + ' 頁';
+  $('stagePage').textContent = (kind === 'scripture' ? '經文' : '教材') + ' · 第 ' + stage.page + ' / ' + stage.pages + ' 頁';
   const choices = $('stageChoices');
   choices.replaceChildren();
   for (const i of slots) {

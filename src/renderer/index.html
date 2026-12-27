@@ -132,23 +132,33 @@
       <button id="btnCloseSettings" class="close" aria-label="關閉設定">×</button>
     </div>
     <div class="settings-tabs" role="tablist" aria-label="設定分類">
-      <button id="settingsTabMedia" type="button" role="tab" aria-selected="true" aria-controls="settingsMedia" data-settings-tab="media">敬拜與音樂</button>
-      <button id="settingsTabDaily" type="button" role="tab" aria-selected="false" aria-controls="settingsDaily" tabindex="-1" data-settings-tab="daily">每日內容</button>
-      <button id="settingsTabGeneral" type="button" role="tab" aria-selected="false" aria-controls="settingsGeneral" tabindex="-1" data-settings-tab="general">一般設定</button>
+      <button id="settingsTabMedia" type="button" role="tab" aria-selected="true" aria-controls="settingsMedia" data-settings-tab="media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 18V6l12-3v12M8 10l12-3"/><ellipse cx="5" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></svg>敬拜預備</button>
+      <button id="settingsTabDaily" type="button" role="tab" aria-selected="false" aria-controls="settingsDaily" tabindex="-1" data-settings-tab="daily"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5q6-2 10 1 4-3 10-1v14q-6-2-10 1-4-3-10-1ZM12 6v14"/></svg>每日內容</button>
+      <button id="settingsTabGeneral" type="button" role="tab" aria-selected="false" aria-controls="settingsGeneral" tabindex="-1" data-settings-tab="general"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>一般設定</button>
     </div>
+    <button type="button" id="dailyLink" title="檢視本次聚會的每日內容">
+      <span id="currentMeeting"></span><strong id="currentScripture"></strong><span id="currentMaterial"></span>
+    </button>
     <div class="settings-body">
       <section id="settingsMedia" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabMedia" tabindex="0">
-        <fieldset>
-          <legend>敬拜影片</legend>
+        <fieldset aria-label="敬拜影片">
           <div class="song-preparation">
-            <label for="songDay">詩歌預備日期</label>
-            <div class="url-row">
+            <div class="day-controls">
+              <label for="songDay">詩歌預備日期</label>
+              <button type="button" id="songToday" hidden>回到本次</button>
               <select id="songDay" aria-describedby="songDayHint"></select>
-              <button type="button" id="songToday" class="paste-btn">回到當堂</button>
             </div>
+            <div class="day-strip" id="songWeek" role="group" aria-label="聚會日"></div>
+            <div class="day-description">
             <p id="songDayHint" class="field-note" role="status"></p>
             <button type="button" id="songDefault" hidden>恢復預設曲目</button>
+            </div>
           </div>
+          <div class="song-editor">
+          <div class="song-details">
+          <label class="worship-song-label">敬拜歌名 <span class="optional-label">貼上連結後自動辨識</span>
+            <input type="text" id="inWorshipTitle" maxlength="128" placeholder="可自行輸入歌名" />
+          </label>
           <div id="worshipUrlRow">
             <label>影片連結
               <div class="url-row">
@@ -158,18 +168,18 @@
             </label>
           </div>
           <div class="video-state"><span id="videoStatus" role="status">尚未選曲</span><button type="button" id="retryVideo" hidden>重試下載</button></div>
-          <label class="worship-song-label">敬拜歌名 <span class="optional-label">自動辨識，可修改</span>
-            <input type="text" id="inWorshipTitle" maxlength="128" placeholder="留空會自動辨識歌曲名稱" />
-          </label>
+          <div class="week-choice"><span id="weeklySummary" role="status"></span><button type="button" id="songConfirm" disabled>選為本週敬拜</button></div>
           <details class="settings-disclosure" id="songs">
-            <summary><span>本週紀錄與常用歌曲<small id="weeklySummary" role="status">展開可確認本週選曲</small></span></summary>
+            <summary>本週紀錄與常用歌曲</summary>
             <div class="settings-disclosure-body">
               <div class="field-note" id="songScope"></div>
               <p class="field-note" id="songStatus" role="status"></p>
-              <div class="short-actions"><button type="button" id="songConfirm" disabled>選為本週敬拜</button><button type="button" id="songRefresh">重新整理</button></div>
+              <div class="short-actions"><button type="button" id="songRefresh">重新整理</button></div>
               <div id="songList"></div>
             </div>
           </details>
+          </div>
+          <div class="song-timing">
           <p class="settings-group-label">播放範圍 <span id="rangeDuration"></span></p>
           <div id="rangeTracks" hidden>
             <label>起點 <input type="range" id="startTrack" min="0" step="1" /></label>
@@ -195,8 +205,8 @@
               <p id="worshipEndHint" class="field-note">留空播到結尾</p>
             </div>
           </div>
-          <div class="short-actions"><button id="tryIn" type="button">試聽開頭 5 秒</button><button id="tryOut" type="button">試聽結尾 10 秒</button></div>
-          <p class="field-note">試聽後會暫停。按播放會從起點正式播放，結束後進入經文。換歌會清空起訖時間。</p>
+          <div class="short-actions preview-actions"><button id="tryIn" type="button" disabled>試聽開頭 5 秒</button><button id="tryOut" type="button" disabled>試聽結尾 10 秒</button></div>
+          <p class="field-note">試聽後自動暫停。正式播放結束後進入經文。</p>
           <details id="worshipAdvanced" class="settings-disclosure">
             <summary><span>聲音淡入淡出</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
@@ -207,6 +217,8 @@
               <p id="worshipRangeHint" class="field-note">更換歌曲會清空起訖時間，保留聲音淡入淡出。修改於下次播放生效。</p>
             </div>
           </details>
+          </div>
+          </div>
         </fieldset>
         <details id="backgroundMusicSettings" class="settings-disclosure settings-section-disclosure">
           <summary><span>背景音樂</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
@@ -226,19 +238,19 @@
 
       <section id="settingsDaily" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabDaily" tabindex="0" hidden>
         <fieldset>
-          <legend>每日經文與教材</legend>
-          <input type="hidden" id="inScheduleUrl" />
-          <label class="inline"><input type="checkbox" id="scheduleEnabled" /> 自動更新靈修進度</label>
-          <p class="field-note">依台北時間切換，敬拜和閱讀中會等回到封面再換日。</p>
-          <label class="inline">切換至下堂課 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
-          <p class="field-note">台北時間週二至週五上課。週五切換後至週一，預備下個週二。</p>
-          <p class="field-note" id="preparationDate" role="status"></p>
-          <button id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
-          <p id="scheduleStatus" class="hint" role="status"></p>
+          <legend>經文與教材</legend>
           <div class="settings-reading-preview">
             經文範圍<strong id="refPreview"></strong>
             靈修教材<strong id="materialPreview" role="status" aria-live="polite">正在確認教材…</strong>
           </div>
+          <input type="hidden" id="inScheduleUrl" />
+          <label class="inline"><input type="checkbox" id="scheduleEnabled" /> 自動更新靈修進度</label>
+          <p class="field-note">依台北時間切換，敬拜和閱讀中會等回到封面再換日。</p>
+          <label class="inline">切換至下次聚會 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
+          <p class="field-note">週二至週五聚會。週五切換後至週一，預備下個週二。</p>
+          <p class="field-note" id="preparationDate" role="status"></p>
+          <button id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
+          <p id="scheduleStatus" class="hint" role="status"></p>
           <details class="settings-disclosure" id="manualScriptureSettings">
             <summary><span>手動調整經文</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
@@ -254,14 +266,18 @@
               </div>
             </div>
           </details>
-          <label class="inline"><input type="checkbox" id="coverMaterialAuto" checked /> 經文下方自動顯示當日教材與篇次</label>
-          <label class="settings-spaced-label">封面補充文字
-            <textarea id="inReading" rows="2" placeholder="例如，竭誠獻上…"></textarea>
-          </label>
-          <p class="field-note">自動顯示時會替換原本單獨一行的「竭誠獻上」。取消勾選可手動指定，休息日只顯示休息說明。</p>
         </fieldset>
         <fieldset>
-          <legend>封面日期</legend>
+          <legend>封面內容</legend>
+          <label class="inline"><input type="checkbox" id="coverMaterialAuto" checked /> 經文下方自動顯示當日教材與篇次</label>
+          <details class="settings-disclosure" id="extraText">
+          <summary>編輯封面補充文字<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+          <label class="settings-spaced-label">補充文字
+            <textarea id="inReading" rows="2" placeholder="輸入想放在經文下方的文字"></textarea>
+          </label>
+          <p class="field-note">自動顯示時會略過單獨一行的預設書名。休息日只顯示休息說明。</p>
+          </details>
+          <div class="settings-divider"></div>
           <label class="inline"><input type="checkbox" id="dateAuto" /> 封面跟隨靈修日期</label>
           <p class="field-note">手動日期只影響封面及公告。經文、教材和排班仍依上方靈修日期。</p>
           <div class="date-row" id="manualDateFields">

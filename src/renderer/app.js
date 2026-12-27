@@ -764,8 +764,8 @@ async function prefillManualWorshipTitle() {
 }
 
 function fillWorshipTime(prefix, value) {
-  $(prefix + 'Minutes').value = value == null ? '' : Math.floor(value / 60);
-  $(prefix + 'Seconds').value = value == null ? '' : value % 60;
+  $(prefix + 'Minutes').value = value == null ? '' : String(Math.floor(value / 60)).padStart(2, '0');
+  $(prefix + 'Seconds').value = value == null ? '' : String(value % 60).padStart(2, '0');
   $(prefix + 'Minutes').setCustomValidity('');
   $(prefix + 'Seconds').setCustomValidity('');
 }
@@ -1749,7 +1749,8 @@ function createUtmostPageElement(page) {
   }
   const title = document.createElement('h2');
   title.className = 'utmost-title';
-  title.textContent = page.title || '竭誠獻上';
+  title.textContent = page.title && !/^《?竭誠獻上》?$/.test(page.title) ? page.title : '';
+  title.hidden = !title.textContent;
   heading.append(kicker, title);
   if (page.readers) {
     const guide = document.createElement('div');
@@ -2301,7 +2302,8 @@ function acceptDevotional(result, dateKey) {
   const preview = $('materialPreview');
   if (preview) {
     const status = cachedUtmost.ok ? (!cachedUtmost.rest && !cachedUtmost.entries?.[0]?.id && cachedUtmost.title) : result?.error;
-    preview.textContent = [coverMaterial(), status, result?.stale ? '沿用本日內容' : ''].filter(Boolean).join('・');
+    const duplicate = cachedUtmost.label === '竭誠獻上' && /^《?竭誠獻上》?$/.test(status);
+    preview.textContent = [coverMaterial(), !duplicate && status, result?.stale ? '沿用本日內容' : ''].filter(Boolean).join('・');
   }
   applyCover(null);
   if (oldLabel !== materialLabel() || cachedUtmost.rest) {
@@ -4024,17 +4026,22 @@ function selectSettingsTab(name, focus = false) {
     }
     body.scrollTop = settingsTabScroll.get(name) || 0;
   }
+  $('dailyLink').hidden = name !== 'media';
   if (focus) next.focus();
 }
 
 function setupSettingsTabs() {
   const tabs = [...document.querySelectorAll('[data-settings-tab]')];
+  const narrow = matchMedia('(max-width: 1000px), (max-height: 560px)');
+  const orientation = () => tabs[0].parentElement.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+  narrow.addEventListener('change', orientation);
+  orientation();
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectSettingsTab(tab.dataset.settingsTab));
     tab.addEventListener('keydown', (event) => {
       let nextIndex;
-      if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
-      else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + tabs.length) % tabs.length;
       else if (event.key === 'Home') nextIndex = 0;
       else if (event.key === 'End') nextIndex = tabs.length - 1;
       else return;
@@ -4058,7 +4065,7 @@ function openSettings(tab) {
   $('songs').dispatchEvent(new Event('refresh-songs'));
   updateRangeTracks();
   $('settingsSaveHint').classList.remove('has-error');
-  $('settingsSaveHint').textContent = $('retrySave').hidden ? '設定自動存到本機，選曲需另確認' : '儲存失敗';
+  $('settingsSaveHint').textContent = $('retrySave').hidden ? '自動儲存至本機' : '儲存失敗';
   if (typeof tab === 'string') selectSettingsTab(tab);
   refreshYtDlpStatus();
   $('settingsPanel').classList.remove('hidden');

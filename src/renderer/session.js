@@ -30,13 +30,41 @@ function songFields(song) {
     worshipFadeInSeconds: song.worshipFadeInSeconds ?? 1, worshipFadeOutSeconds: song.worshipFadeOutSeconds ?? 1 };
 }
 
+// Use the same 64 available dates as the picker, including weeks that cross New Year.
+function renderSongWeek() {
+  const strip = $('songWeek');
+  const selected = new Date(songDay + 'T00:00Z');
+  const tuesday = selected.getTime() - (selected.getUTCDay() - 2) * 86400000;
+  for (let i = 0; i < 4; i++) {
+    const date = new Date(tuesday + i * 86400000);
+    const key = date.toISOString().slice(0, 10);
+    const choice = strip.children[i] || document.createElement('button');
+    if (!choice.parentNode) {
+      choice.type = 'button';
+      choice.append(document.createElement('span'), document.createElement('strong'), document.createElement('small'), document.createElement('span'));
+      choice.onclick = () => selectSongDay(choice.dataset.date);
+      strip.appendChild(choice);
+    }
+    choice.dataset.date = key;
+    choice.disabled = key < activeSongDay || key > $('songDay').lastElementChild.value;
+    choice.setAttribute('aria-pressed', String(songDay === key));
+    choice.children[0].textContent = '週' + '二三四五'[i];
+    choice.children[1].textContent = `${date.getUTCMonth()+1}/${date.getUTCDate()}`;
+    const plan = cfg.worshipByDate[key];
+    choice.children[2].textContent = choice.disabled ? '未開放' : plan ? (plan.worshipUrl ? '單日' : '未選曲') : '預設';
+    choice.children[3].textContent = choice.disabled ? '' : songForDay(key).worshipTitle || '尚未指定歌名';
+    choice.title = songForDay(key).worshipTitle || key;
+  }
+}
+
 function showSongScope() {
   const other = songDay !== activeSongDay;
   const arranged = !!cfg.worshipByDate[songDay];
+  renderSongWeek();
   $('songToday').hidden = !other;
   $('songDefault').hidden = !arranged;
-  $('songDayHint').textContent = (arranged ? '已安排單日曲目' : '沿用預設曲目') +
-    (other ? ' · 只修改這一天，不影響當堂及本週紀錄。' : ' · 修改只存到這台電腦的這一天。');
+  $('songDayHint').textContent = (arranged ? '使用單日設定' : '沿用預設曲目') +
+    (other ? '，只修改這一天，不影響本次聚會。' : '，修改只存到這台電腦的這一天。');
   $('songConfirm').hidden = other;
   $('songs').dispatchEvent(new Event('check-selection'));
 }
@@ -56,7 +84,7 @@ function selectSongDay(day) {
   fillSongFields();
   showSongScope();
   $('settingsSaveHint').classList.remove('has-error');
-  $('settingsSaveHint').textContent = $('retrySave').hidden ? '單日選曲自動存到本機' : '儲存失敗';
+  $('settingsSaveHint').textContent = $('retrySave').hidden ? '自動儲存至本機' : '儲存失敗';
   checkVideo();
   updateRangeTracks();
 }
@@ -71,7 +99,7 @@ function syncSongDay() {
   const options = [];
   for (let day = date, i = 0; i < 64; day = DevotionalDate.nextClassDay(day), i++) {
     const weekday = '日一二三四五六'[new Date(day + 'T00:00Z').getUTCDay()];
-    options.push(new Option(`${day}（週${weekday}）${i ? '' : ' · 當堂'}`, day));
+    options.push(new Option(`${day}（週${weekday}）${i ? '' : ' · 本次'}`, day));
   }
   $('songDay').replaceChildren(...options);
   selectSongDay(keepSelection ? songDay : date);
@@ -82,6 +110,7 @@ function setupSongDays() {
   cfg.worshipByDate ||= {};
   $('songDay').onchange = event => selectSongDay(event.target.value);
   $('songToday').onclick = () => selectSongDay(activeSongDay);
+  $('dailyLink').onclick = () => selectSettingsTab('daily', true);
   $('songDefault').onclick = () => {
     delete cfg.worshipByDate[songDay];
     selectSongDay(songDay);
@@ -114,7 +143,10 @@ function sendStage(step = flowStep) {
     lastStage = serialized;
     window.api.sendStage(stage);
   }
-  $('preparationDate').textContent = (liveDate ? '聚會日期已鎖定 ' : '正在預備' + DevotionalDate.dayLabel() + ' ') + date;
+  $('preparationDate').textContent = (liveDate ? '聚會日期已鎖定 ' : '預備聚會 ') + date;
+  $('currentMeeting').textContent = '本次聚會　' + date.slice(5).replace('-', '/');
+  $('currentScripture').textContent = stage.rest ? '休息日' : stage.scripture || '經文待確認';
+  $('currentMaterial').textContent = $('materialPreview').textContent || coverMaterial();
 }
 
 function showVideoStatus(state, error = '') {
@@ -124,6 +156,7 @@ function showVideoStatus(state, error = '') {
   $('videoStatus').classList.toggle('has-error', !!error);
   $('retryVideo').hidden = !error && state !== '尚未下載';
   $('retryVideo').textContent = error ? '重試下載' : '立即準備';
+  $('tryIn').disabled = $('tryOut').disabled = state !== '已備妥';
   sendStage();
 }
 
@@ -311,7 +344,7 @@ function setupSongHistory() {
   const summary = $('weeklySummary');
   function renderSummary() {
     if (songDay !== activeSongDay) {
-      summary.textContent = '可套用歷史歌曲，單日預備不更新本週紀錄';
+      summary.textContent = '可套用常用歌曲，不更新本週紀錄';
       return;
     }
     if (!history) return;
@@ -392,7 +425,7 @@ function setupSongHistory() {
     if (songDay !== activeSongDay || activeSongDay !== appDateKey() || !history) return;
     const id = youtubeVideoId($('inWorshipUrl').value);
     const title = $('inWorshipTitle').value.trim();
-    if (id.length !== 11 || !title) { status.textContent = '請先確認影片連結並填寫歌名'; return; }
+    if (id.length !== 11 || !title) { summary.textContent = '請先確認影片連結並填寫歌名'; return; }
     const current = history.current;
     if (current && (current.id !== id || current.title !== title) &&
         !window.confirm('確定將本週的「' + current.title + '」換成「' + title + '」？')) return;

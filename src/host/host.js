@@ -171,7 +171,7 @@ function updateHostClock() {
   const clock = $('hostClock');
   clock.dateTime = now.toISOString();
   clock.textContent = new Intl.DateTimeFormat('zh-TW', {
-    timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit',
+    timeZone: 'Asia/Taipei',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
   }).format(now);
 }
@@ -301,11 +301,11 @@ function renderAssignmentCards(kind, segments, derived) {
       range.append(badge, scope);
     } else range.textContent = segment.label;
     const name = document.createElement('strong');
-    name.textContent = member ? member.name : '尚未選人';
+    name.textContent = member ? member.name : index === activeSlots[kind] ? '請選同工' : '待安排';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
     else if (member) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
-    else details.textContent = index === activeSlots[kind] ? '已選取・請直接點下方人名' : '點一下選擇這個分段';
+    else details.textContent = '';
     card.append(range, name);
     if (segment.readerLabel) {
       const amount = document.createElement('span');
@@ -332,6 +332,7 @@ function renderAssignmentCards(kind, segments, derived) {
       clear.dataset.clearKind = kind;
       clear.dataset.clearIndex = String(index);
       clear.textContent = '清除';
+      clear.setAttribute('aria-label', `清除${segment.label}的安排：${member.name}`);
       card.appendChild(clear);
     }
     container.appendChild(card);
@@ -344,7 +345,7 @@ function renderEligibleList(kind, derived) {
   container.replaceChildren();
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
-  target.textContent = `現在安排：${segment.readerLabel || segment.label}`;
+  target.textContent = `安排 ${segment.readerLabel || segment.label}`;
   const query = $(kind + 'Search').value.trim().toLocaleLowerCase();
   const candidates = eligibleCandidates(kind, derived).filter(member => member.name.toLocaleLowerCase().includes(query));
   if (!candidates.length) {
@@ -376,9 +377,13 @@ function renderEligibleList(kind, derived) {
     const name = document.createElement('strong');
     name.textContent = member.name;
     const details = document.createElement('small');
-    details.textContent = selectedAnywhere
-      ? `已安排・本週閱讀 ${stats.totalCount} 次`
-      : (stats.readYesterday ? `昨天已讀・本週閱讀 ${stats.totalCount} 次` : `本週閱讀 ${stats.totalCount} 次`);
+    if (selectedAnywhere) {
+      const status = document.createElement('span');
+      status.className = 'reader-info';
+      status.textContent = `已安排・本週閱讀 ${stats.totalCount} 次`;
+      details.append(`第 ${assignedIndex + 1} 位`, status);
+    } else details.textContent = stats.readYesterday ? '昨天已讀' : `本週 ${stats.totalCount} 次`;
+    button.title = `${member.name} · 本週閱讀 ${stats.totalCount} 次`;
     button.append(name, details);
     container.appendChild(button);
   }
@@ -409,7 +414,7 @@ function renderAllOnline(derived) {
       const matchedMembers = matchedMemberIds.map((memberId) => derived.membersById.get(memberId)).filter(Boolean);
       const roles = [];
       if (matchedMembers.some((member) => member.canReadScripture)) roles.push('讀經文');
-      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀' + materialName);
+      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀教材');
       const memberNames = matchedMembers.map((member) => member.name).join('、');
       details.textContent = `${memberNames || '服務名單成員'}${roles.length ? `・${roles.join('、')}` : ''}`;
     } else details.textContent = '未列入服務名單';
@@ -445,7 +450,7 @@ function renderRoster(roster) {
     identity.append(name, aliases);
     const roles = [];
     if (member.canReadScripture) roles.push('經文');
-    if (member.canReadUtmost) roles.push(materialName);
+    if (member.canReadUtmost) roles.push('教材');
     const status = document.createElement('span');
     status.textContent = member.enabled ? (roles.join('、') || '未設定服事') : '未啟用';
     row.append(identity, status);
@@ -456,7 +461,7 @@ function renderRoster(roster) {
 function selectedOnlineDepartures(derived) {
   const onlineIds = new Set(derived.onlineMembers.map((member) => String(member.memberId)));
   const departed = [];
-  for (const [kind, label] of [['scripture', '經文'], ['utmost', materialName]]) {
+  for (const [kind, label] of [['scripture', '經文'], ['utmost', '教材']]) {
     for (const memberId of new Set(selected[kind].filter(Boolean))) {
       if (!previousOnlineMemberIds.has(memberId) || onlineIds.has(memberId)) continue;
       const member = derived.membersById.get(memberId);
@@ -483,7 +488,7 @@ function renderState(state) {
   setHidden($('pairForm'), !!state.pairingPending || !!state.retryPairing);
   if (!state.configured) return;
 
-  document.querySelector('.console-header h1').textContent = state.localTrial ? '主持人服務控制台・本機試用' : '主持人服務控制台';
+  document.querySelector('.console-header h1').textContent = state.localTrial ? '主持台・試用' : '主持台';
   const snapshot = state.snapshot || { status: 'idle', meetingUuid: '', participants: [] };
   if (snapshot.status !== 'active') {
     currentMeetingUuid = '';
@@ -516,6 +521,7 @@ function renderState(state) {
   const peakParticipants = Math.max(Number(snapshot.peakParticipants || 0), derived.participants.length);
   $('onlineCount').textContent = hasMeetingSummary ? `本次會議最高 ${peakParticipants} 人在線` : '0 人在線';
   $('allOnlineCount').textContent = String(derived.participants.length);
+  $('meetingLabel').textContent = state.stale ? 'Zoom 舊資料' : snapshot.status === 'active' ? 'Zoom 在線' : hasMeetingSummary ? 'Zoom 已結束' : '等候 Zoom';
   const reference = scriptureReference(scriptureSource);
   $('scriptureRangeSummary').textContent = `${reference ? `${reference}・` : ''}${scriptureSegmentSummary(currentScriptureSegments)}`;
   const paragraphCount = Math.max(0, ...currentUtmostSegments.map(item => item.endParagraph));
@@ -593,8 +599,8 @@ function chooseCandidate(event) {
   const existingIndex = values.indexOf(memberId);
   if (existingIndex >= 0 && existingIndex !== index) {
     activeSlots[kind] = existingIndex;
-    showNotice('同一人不會重複讀同一項；已移到他目前的名額。');
     renderState(currentState);
+    $('pickHint').textContent = '已選取這位同工原本的分段，不會重複安排。';
     return;
   }
   rememberPick();
@@ -633,6 +639,7 @@ function activateAssignment(event) {
   const card = event.target.closest('.assignment-card');
   if (!card) return;
   if (swapCard(card)) return;
+  $('pickHint').textContent = '';
   activeSlots[card.dataset.kind] = Number(card.dataset.index);
   renderState(currentState);
 }
@@ -645,8 +652,9 @@ function applyMaterial(result) {
   currentUtmostSegments = result?.entries?.[0]?.id ? manualParagraphSegments(body)
     : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
   $('utmostServiceTitle').textContent = result?.entries?.[0]?.id
-    ? (materialName === '自訂教材' ? '自訂教材・' : '嚴肅會・') + result.title : materialName;
-  $('todaySharingTitle').textContent = '今日' + (materialName === '嚴肅會禱告手冊' ? '嚴肅會' : materialName) + '分享';
+    ? (materialName === '自訂教材' ? '自訂教材・' : '嚴肅會・') + result.title
+    : materialName === '竭誠獻上' ? '《竭誠獻上》' : materialName;
+  $('todaySharingTitle').textContent = materialName === '嚴肅會禱告手冊' ? '今日嚴肅會分享' : '今日分享';
   materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';
   if (currentState) renderState(currentState);
 }

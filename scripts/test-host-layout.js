@@ -262,6 +262,14 @@ async function run() {
   assert.equal(selected.name, '王小明');
   assert.equal(selected.candidateSelected, true);
   assert.match(selected.details, /已安排・本週閱讀/);
+  assert.deepEqual(await evaluate(`(() => {
+    $('showUtmost').click();
+    const info = [$('scriptureGroup').hidden, $('utmostGroup').hidden,
+      $('showUtmost').getAttribute('aria-pressed'), $('utmostServiceTitle').textContent];
+    $('showScripture').click();
+    return [...info, $('scriptureGroup').hidden, $('scriptureCount').textContent,
+      selected.scripture[0], activeSlots.scripture];
+  })()`), [true, false, 'true', '《竭誠獻上》', false, '1 / 3', 'reader', 1]);
   const themes = await evaluate(`(() => {
     const card = document.querySelector('#scriptureAssignments .active');
     const picked = document.querySelector('#scriptureEligibleList .selected');
