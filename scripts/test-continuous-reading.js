@@ -92,7 +92,7 @@ async function run() {
   for (const [key, value] of Object.entries({
     'host:app-update': { enabled:false }, 'app:update': { enabled:false }, 'app:version':'1.0.56',
     'cache:size':0, 'ytdlp:status':{}, 'schedule:clear-expired':false, 'win:mode':true,
-    'host:scripture-current': { book: '約翰福音', startCh:1, startV:1, endCh:1, endV:8 },
+    'host:scripture-current': { date, book: '約翰福音', startCh:1, startV:44, endCh:2, endV:7 },
     'host:worship-playback': { active:false }, 'native-audio:available':false, 'native-audio:command': {ok:true},
     'bible:passage': { ok:true, body:'1 測試經文' }, 'media:status': { cached:true }, 'media:ensure': { ok:true },
     'youtube:metadata': {ok:true,title:cfg.worshipTitle}, 'config:get':{cfg}, 'config:set':true,
@@ -143,7 +143,7 @@ async function run() {
     for (const text of material.body.split('\n\n')) {
       assert.ok(!html.includes(text.slice(0, 6)) && !html.includes(text.slice(-6)), 'Host must omit article snippets');
     }
-    assert.ok(await host.js(`[...document.querySelectorAll('.reading-card')].every(card =>
+    assert.ok(await host.js(`[...document.querySelectorAll('#utmostAssignments .reading-card')].every(card =>
       card.querySelector('.assignment-amount')?.offsetWidth && card.querySelector('.reading-pick')?.offsetWidth)`));
   }
   const labels = () => screen.js(`[...document.querySelectorAll('.manual-sheet .utmost-paragraph')].map(e=>e.dataset.paragraph)`);
@@ -152,7 +152,7 @@ async function run() {
     await host.js(`$('hostSize').value='${scale}'; updateHostDisplayScale(); window.scrollTo(0,0)`);
     await wait(150);
     assert.ok(await host.js(`document.body.scrollWidth <= innerWidth`));
-    assert.ok(await host.js(`$('stageChoices').childElementCount === 0 && !$('stageNext').textContent`));
+    assert.ok(await host.js(`!$('stageChoices') && !$('stageNext').textContent`));
     await checkPicker();
     await host.capture(name);
   }
@@ -287,7 +287,7 @@ async function run() {
     material = {ok:true, dateKey:date, label:manual ? '嚴肅會禱告手冊' : '竭誠獻上', title:manual ? '下冊第15天' : '和好的一步', body};
     if (manual) material.entries = [{id:material.title,title:'晨間禱告',sections:[{name:'正文',text:body}]}];
     await reopen();
-    async function grid(name, width, scale) {
+    async function rows(name, width, scale) {
       await showArticle(key+'-'+name, width, width===320?700:820, scale);
       assert.equal(await host.js(`document.querySelector('.host-clock-bar #todaySharingName').textContent`),roster.at(-1).name);
       assert.ok(await host.js(`(() => {
@@ -297,18 +297,19 @@ async function run() {
         window.scrollTo(0,0);
         return sticky && y < $('utmostAssignments').getBoundingClientRect().y;
       })()`));
-      const boxes = await host.js(`[...document.querySelectorAll('.reading-card')].map(card=>{
+      const boxes = await host.js(`[...document.querySelectorAll('#utmostAssignments .reading-card')].map(card=>{
         const r=card.getBoundingClientRect();
-        const parts=[...card.querySelectorAll('.reader-scope,.assignment-amount,.reading-pick,.clear-assignment')];
-        return {x:r.x,y:r.y,label:parts[0].textContent,
+        const parts=['.reader-scope','.assignment-amount','.reading-pick','.clear-assignment'].map(s=>card.querySelector(s)).filter(Boolean);
+        const rects=parts.map(p=>p.getBoundingClientRect());
+        return {x:r.x,y:r.y,bottom:r.bottom,label:parts[0].textContent,
           fits:parts.every(p=>p.scrollWidth<=p.clientWidth+1 && p.getBoundingClientRect().right<=r.right),
-          separated:parts[1].getBoundingClientRect().right<=parts[2].getBoundingClientRect().left};
+          separated:rects.every((p,i)=>Math.abs(p.y+p.height/2-(r.y+r.height/2))<1 && (!i || rects[i-1].right<=p.left))};
       })`);
       assert.deepEqual(boxes.map(b=>b.label),['第 1 段','第 2 段','第 3 段','第 4 段']);
       assert.ok(boxes.every(b=>b.fits && b.separated),JSON.stringify(boxes));
-      assert.ok(boxes[0].x < boxes[1].x && boxes[0].y === boxes[1].y && boxes[2].y === boxes[3].y && boxes[2].y > boxes[0].y && boxes[0].x===boxes[2].x);
+      assert.ok(boxes.every((b,i)=>b.x===boxes[0].x && (!i || b.y>boxes[i-1].bottom)));
     }
-    await grid('empty',320,'1');
+    await rows('empty',320,'1');
     await host.js(`document.querySelector('${first} .reading-pick').focus()`);
     host.wc.sendInputEvent({type:'keyDown',keyCode:'Return'});
     host.wc.sendInputEvent({type:'keyUp',keyCode:'Return'});
@@ -316,24 +317,58 @@ async function run() {
     await host.click('#joinPick'); await part(1); await part(2); await pick(0);
     await part(3); await pick(1); await part(4); await pick(2);
     await stats(['u0','u0','u1','u2']);
-    await grid('assigned-xl',400,'1.24');
+    await rows('assigned-xl',400,'1.24');
     await project();
     await part(1);
     assert.equal(await next(),'林平安');
     assert.equal(await host.js(`document.querySelector('.reading-handoff').getAttribute('aria-description')`),'接續朗讀');
     assert.match(await host.js(`getComputedStyle(document.querySelector('.reading-handoff'),'::before').content`),/→/);
-    await grid('live',400,'1');
-    await grid('live-xl',400,'1.24');
-    await grid('narrow',320,'1');
-    await grid('narrow-xl',320,'1.24');
+    await rows('live',400,'1');
+    await rows('live-xl',400,'1.24');
+    await rows('narrow',320,'1');
+    await rows('narrow-xl',320,'1.24');
     await host.click('#utmostAssignments .assignment-card:nth-child(3) .clear-assignment');
     await stats(['u0','u0','','u2']);
     assert.equal(await next(),'');
     await host.click('#undoPick');
     await stats(['u0','u0','u1','u2']);
     assert.equal(await next(),'林平安');
-    console.log('PASS',key,'four cards at standard/XL, 320/400, focus, handoff, clear and undo');
+    console.log('PASS',key,'four horizontal rows at standard/XL, 320/400, focus, handoff, clear and undo');
   }
+  screen.win.destroy(); screen = null;
+  stage = {date,step:'cover',preparationTime:cfg.preparationTime,stale:[],warnings:[],material:material.label,
+    scripture:'約翰福音 1:44–2:7',video:'已備妥',title:cfg.worshipTitle};
+  await manager.saveAssignments({date,scripture:[],utmost:[]});
+  await reopen();
+  await host.click('#showScripture');
+  for (let i=0; i<3; i++) await host.click(`#scriptureEligibleList [data-member-id=u${i}]`);
+  assert.deepEqual(await host.js('assignmentPayload().scripture'), ['u0','u1','u2']);
+  assert.match(await host.js(`$('scriptureAssignments').textContent`),/1:49–2:2/);
+  assert.doesNotMatch(await host.js(`$('scriptureAssignments').textContent`),/測試經文/);
+  await host.click('#showUtmost');
+  host.wc.send('stage:state',{...stage,step:'scripture',readers:[1,2],nextReader:3,page:1,pages:2,locked:date});
+  await host.until(`!$('scriptureGroup').hidden && projection.page === 1`);
+  await host.click('#scriptureAssignments .reading-pick');
+  assert.equal(await next(),'林平安');
+  for (const width of [400,320]) for (const size of ['1','1.24']) {
+    await host.size(width, width===320 ? 700 : 820);
+    await host.js(`$('hostSize').value='${size}'; updateHostDisplayScale(); window.scrollTo(0,0)`);
+    await wait(120);
+    assert.ok(await host.js(`document.body.scrollWidth<=innerWidth && [...$('scriptureAssignments').children].every((el,i)=>{
+      const r=el.getBoundingClientRect();
+      const fields=['.reader-scope','.assignment-amount','.reading-pick','.clear-assignment'].map(s=>el.querySelector(s));
+      return r.width>innerWidth*.85 && (!i || el.previousElementSibling.getBoundingClientRect().bottom<r.top) &&
+        fields.every((p,j)=>p.scrollWidth<=p.clientWidth+1 && (!j || p.getBoundingClientRect().left>=fields[j-1].getBoundingClientRect().right));
+    })`));
+    await host.capture(`scripture-${width}-${size==='1'?'regular':'xl'}`);
+  }
+  await host.click('#scriptureAssignments .reading-card:nth-child(2) .reading-pick');
+  assert.equal(await next(),'陳信義');
+  await host.click('#scriptureEligibleList [data-member-id=u3]');
+  assert.deepEqual(await host.js('assignmentPayload().scripture'),['u0','u3','u2']);
+  await host.click('#undoPick');
+  assert.deepEqual(await host.js('assignmentPayload().scripture'),['u0','u1','u2']);
+  console.log('PASS scripture horizontal rows, cross-chapter handoff, replacement and undo');
   assert.deepEqual(errors, []);
   const trial = new PresenceManager({localTrial:true});
   await trial.saveAssignments({date, scripture:[], utmost:aaa});

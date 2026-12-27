@@ -258,8 +258,7 @@ function renderAssignmentCards(kind, segments, derived) {
     card.dataset.kind = kind;
     card.dataset.index = String(index);
     const active = joining ? !!pending && index >= pending.index && index <= pending.last : activeSlots[kind] === index;
-    const reading = kind === 'utmost' && segment.active;
-    const trigger = reading ? document.createElement('button') : card;
+    const trigger = document.createElement('button');
     trigger.tabIndex = 0;
     trigger.setAttribute('role', 'button');
     trigger.setAttribute('aria-pressed', String(active));
@@ -301,23 +300,19 @@ function renderAssignmentCards(kind, segments, derived) {
     name.textContent = member ? member.name : !active ? '待安排' : joining ? '已選取' : '請選同工';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
-    else if (member && !reading) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
-    else details.textContent = '';
-    if (reading) {
-      card.classList.add('reading-card');
-      trigger.type = 'button';
-      trigger.className = 'reading-pick';
-      const amount = Number.isFinite(segment.characters) ? `，${segment.characters} 字` : '';
-      trigger.setAttribute('aria-label', `${segment.label}${amount}，${name.textContent}`);
-      trigger.append(name);
-      card.append(range, trigger);
-    } else card.append(range, name);
-    if (Number.isFinite(segment.characters)) {
+    card.classList.add('reading-card');
+    trigger.type = 'button';
+    trigger.className = 'reading-pick';
+    const size = kind === 'scripture' ? (segment.count ? `${segment.count} 節` : '')
+      : Number.isFinite(segment.characters) ? `${segment.characters} 字` : '';
+    trigger.setAttribute('aria-label', [segment.label, size, name.textContent].filter(Boolean).join('，'));
+    trigger.append(name);
+    card.append(range, trigger);
+    if (size) {
       const amount = document.createElement('span');
       amount.className = 'assignment-amount';
-      amount.textContent = `${segment.characters} 字`;
-      if (reading) card.append(amount);
-      else name.appendChild(amount);
+      amount.textContent = size;
+      card.append(amount);
     }
     card.appendChild(details);
 
@@ -642,7 +637,7 @@ function activateAssignment(event) {
     selected[kind][index] = '';
     activeSlots[kind] = index;
     renderState(currentState);
-    if (kind === 'utmost') $('utmostAssignments').querySelector(`[data-index="${index}"] .reading-pick`)?.focus({ preventScroll: true });
+    $(kind + 'Assignments').querySelector(`[data-index="${index}"] .reading-pick`)?.focus({ preventScroll: true });
     saveAssignments();
     return;
   }
@@ -652,15 +647,11 @@ function activateAssignment(event) {
   if (joinSelection && card.dataset.kind === 'utmost') return selectForReading(Number(card.dataset.index));
   $('pickHint').textContent = '';
   const index = Number(card.dataset.index);
-  activeSlots[card.dataset.kind] = index;
-  if (card.dataset.kind === 'utmost' && projection?.step === 'utmost') {
-    const part = currentUtmostSegments[index];
-    if (!projection.paragraphs.length || projection.paragraphs.some(n => n >= part.startParagraph && n <= part.endParagraph)) {
-      readingSlot = index;
-    }
-  }
+  const kind = card.dataset.kind;
+  activeSlots[kind] = index;
+  if (projection?.step === kind && slotOnPage(projection, index)) readingSlot = index;
   renderState(currentState);
-  if (event.target.closest('.reading-pick')) $('utmostEligibleList').firstElementChild?.scrollIntoView({block:'nearest'});
+  if (event.target.closest('.reading-pick')) $(kind + 'EligibleList').firstElementChild?.scrollIntoView({block:'nearest'});
 }
 
 function setReadingTitle(result) {

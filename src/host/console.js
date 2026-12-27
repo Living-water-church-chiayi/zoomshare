@@ -7,7 +7,6 @@ let previousPick = null;
 let swapping = false;
 let swapFirst = null;
 let prepKey = '';
-let stageRoster;
 let serviceKind = 'scripture';
 let joinSelection = null;
 
@@ -45,7 +44,7 @@ function showService(kind) {
     $(item + 'Group').hidden = !visible;
     $(item === 'scripture' ? 'showScripture' : 'showUtmost').setAttribute('aria-pressed', String(visible));
   }
-  const live = kind === 'utmost' && projection?.date === taipeiDateKey() && projection.step === 'utmost' && projection.page > 0 && !projection.rest;
+  const live = projection?.date === taipeiDateKey() && projection.step === kind && projection.page > 0 && !projection.rest;
   $('consoleView').classList.toggle('article-focus', live);
   $('serviceProgress').textContent = kind === 'scripture' ? '經文分段' : (live && $('readingUnit').textContent) || '朗讀分段';
   $('joinPick').hidden = kind !== 'utmost' || !currentUtmostSegments[1]?.active;
@@ -146,11 +145,11 @@ function setupConsole() {
   function receive(stage) {
     if (!stage) return;
     const previous = currentHostDateKey;
-    const startingReading = stage.step === 'utmost' && stage.page && (!projection?.page || projection.step !== 'utmost');
+    const startingReading = ['scripture','utmost'].includes(stage.step) && stage.page && (!projection?.page || projection.step !== stage.step);
     projection = stage;
     if (stage.preparationTime) DevotionalDate.configure(stage.preparationTime);
     DevotionalDate.lock(stage.locked);
-    if (startingReading && stage.date === taipeiDateKey()) showService('utmost');
+    if (startingReading && stage.date === taipeiDateKey()) showService(stage.step);
     if (currentState) renderState(currentState);
     if (previous && previous !== taipeiDateKey()) refreshHostDailyData().catch(() => {});
   }
@@ -200,8 +199,13 @@ function renderPreparation(stage) {
   }
 }
 
+function slotOnPage(stage, index) {
+  if (stage.step === 'scripture') return stage.readers.includes(index + 1);
+  const part = currentUtmostSegments[index];
+  return part.active && (!stage.paragraphs.length || stage.paragraphs.some(n => n >= part.startParagraph && n <= part.endParagraph));
+}
+
 function renderConsole(derived) {
-  stageRoster = derived;
   const stage = projection?.date === taipeiDateKey() ? projection : null;
   renderPreparation(stage);
   const rest = !!stage?.rest;
@@ -220,19 +224,13 @@ function renderConsole(derived) {
     $(kind + 'Count').textContent = slots.length ? `${slots.filter(Boolean).length} / ${slots.length}` : '';
   }
   showService(serviceKind);
-  $('orderSummary').textContent = rest || !selected.scripture.some(Boolean) ? '' : '經文 ' +
-    selected.scripture.map((id, i) => id ? name('scripture', i) : '＿').join(' → ');
   const kind = stage?.step;
   const reading = ['scripture','utmost'].includes(kind) && stage.page > 0 && !rest;
-  const onArticle = reading && kind === 'utmost';
-  $('consoleView').classList.toggle('reading-live', onArticle);
-  $('stageChoices').hidden = onArticle;
-  $('stageNext').hidden = onArticle;
+  $('consoleView').classList.toggle('reading-live', reading);
   $('stageReopen').hidden = !stage?.recover;
   $('stageReader').hidden = !reading;
   if (!reading) { lastPage = ''; return; }
   const segments = kind === 'scripture' ? currentScriptureSegments : runs;
-  const readerName = i => name(kind, segments[i].index ?? i);
   const slots = segments.map((segment, i) => {
     if (segment.active === false) return -1;
     if (kind === 'scripture') return stage.readers.includes(i + 1) ? i : -1;
@@ -247,16 +245,6 @@ function renderConsole(derived) {
   if (currentIndex !== undefined) readingSlot = slotOf(currentIndex);
   lastPage = page;
   $('stagePage').textContent = (kind === 'scripture' ? '經文 · ' : '投影中 · ') + '第 ' + stage.page + ' / ' + stage.pages + ' 頁';
-  const choices = $('stageChoices');
-  choices.replaceChildren();
-  for (const i of onArticle ? [] : slots) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = segments[i].label + ' ' + readerName(i);
-    button.setAttribute('aria-pressed', String(i === currentIndex));
-    button.onclick = () => { readingSlot = slotOf(i); renderConsole(stageRoster); choices.children[slots.indexOf(i)]?.focus({ preventScroll: true }); };
-    choices.append(button);
-  }
   const current = segments[currentIndex];
   const next = segments.findIndex((segment, i) => i > currentIndex && segment.active !== false);
   const continues = current && stage.page < stage.pages && (kind === 'scripture'
@@ -270,27 +258,20 @@ function renderConsole(derived) {
   notice.textContent = '';
   notice.removeAttribute('aria-label');
   // Mark the existing name rather than repeating it in a separate line.
-  const nextButton = onArticle
-    ? $('utmostAssignments').querySelector(`[data-index="${nextSlot}"] .reading-pick`)
-    : choices.children[slots.indexOf(next)];
+  const cards = $(kind + 'Assignments');
+  const nextButton = nextKind === kind && cards.querySelector(`[data-index="${nextSlot}"] .reading-pick`);
   if (handoff && nextButton) {
     nextButton.classList.add('reading-handoff');
     nextButton.setAttribute('aria-description', '接續朗讀');
-  } else if (!onArticle && handoff) {
+  } else if (handoff) {
     notice.textContent = '→ ' + name(nextKind, nextSlot);
     notice.setAttribute('aria-label', `接續朗讀，${name(nextKind, nextSlot)}`);
-  } else if (!onArticle && continues) {
-    notice.textContent = '續讀';
-    notice.setAttribute('aria-label', '下一頁續讀');
   }
-  if (onArticle) {
-    // A reader's assigned range can span multiple projection pages.
-    const cards = [...$('utmostAssignments').children];
-    const visible = cards.filter(card => {
-      const part = currentUtmostSegments[Number(card.dataset.index)];
-      return part.active && (!stage.paragraphs.length || stage.paragraphs.some(n => n >= part.startParagraph && n <= part.endParagraph));
+  if (current) {
+    const activeCards = [...cards.children].filter(card => {
+      const i = Number(card.dataset.index);
+      return i >= readingSlot && i <= (current.last ?? readingSlot) && slotOnPage(stage, i);
     });
-    const activeCards = visible.filter(card => current && Number(card.dataset.index) >= current.index && Number(card.dataset.index) <= current.last);
     for (const card of activeCards) card.setAttribute('aria-current', 'step');
     if (activeCards.length && continues) {
       const button = activeCards.at(-1).querySelector('.reading-pick');

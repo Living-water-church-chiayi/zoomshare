@@ -150,7 +150,7 @@ async function run() {
   assert.equal(initial.rosterRows, 3);
   assert.equal(initial.firstRosterAlias, 'Zoom：Amy 王');
   assert.equal(initial.peakOnline, '本次會議最高 4 人在線');
-  assert.equal(initial.assignmentColumns, 2);
+  assert.equal(initial.assignmentColumns, 1);
   assert.equal(initial.eligibleColumns, 3);
   assert.ok(Math.abs(initial.hostScale - expectedHostScale(initial)) < 0.01, 'baseline host scale must follow the actual viewport size');
   assert.ok(initial.bodyScrollWidth <= initial.bodyClientWidth, 'host console overflows horizontally');
@@ -231,7 +231,7 @@ async function run() {
   const compact = await measureConsole();
   assert.equal(compact.viewportWidth, 340);
   assert.equal(compact.viewportHeight, 460);
-  assert.equal(compact.assignmentColumns, 2, 'compact host console must keep the two-column assignment layout');
+  assert.equal(compact.assignmentColumns, 1, 'one horizontal row per passage');
   assert.equal(compact.eligibleColumns, 3, 'compact host console must keep the three-column candidate layout');
   assert.ok(compact.hostScale < initial.hostScale, 'compact host console did not reduce its display scale');
   assert.ok(compact.headingFontSize < initial.headingFontSize, 'compact host heading did not scale down');
@@ -372,16 +372,18 @@ async function run() {
   };
   window.webContents.send('stage:state', { ...stage, readers: [1], nextReader: 1 });
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(await evaluate("$('stageNext').textContent"), '續讀');
+  assert.equal(await evaluate("$('scriptureAssignments').querySelector('.reading-continues').getAttribute('aria-description')"), '下一頁續讀');
   window.webContents.send('stage:state', stage);
   await new Promise(resolve => setTimeout(resolve, 80));
   const results = await window.webContents.executeJavaScript(`(() => {
-    const result = [activeSlots.scripture, $('stageChoices').children.length];
+    const result = [activeSlots.scripture, $('stageChoices')];
     result.push($('scriptureEligibleList').children.length);
     $('scriptureEligibleList').querySelector('[data-member-id=utmost]').click();
-    $('stageChoices').children[1].click();
-    result.push($('stageChoices').children[1].getAttribute('aria-pressed'));
-    result.push($('stageChoices').children[1].textContent);
+    const list = $('scriptureAssignments');
+    result.push(list.querySelector('.reading-handoff')?.textContent);
+    list.children[1].click();
+    result.push(list.children[1].getAttribute('aria-current'));
+    result.push(list.children[1].querySelector('.reading-pick').getAttribute('aria-pressed'));
     $('swapPick').click();
     $('scriptureAssignments').children[0].click();
     $('scriptureAssignments').children[1].click();
@@ -396,7 +398,7 @@ async function run() {
     $('hostSize').dispatchEvent(new Event('change'));
     return result;
   })()`);
-  assert.deepEqual(results,[1, 2, pools.scripture.length, 'true', await evaluate("currentScriptureSegments[1].label") + ' 林平安', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', 'step', 'true', ['utmost','reader'], ['reader','utmost'], true]);
   assert.doesNotMatch(await evaluate(`$('consoleView').textContent + Array.from(document.querySelectorAll('[title],[aria-label]'),
     el => el.title + el.getAttribute('aria-label')).join(' ')`), /(?:第\s*)?[一二三四0-9]\s*位|下一位/);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
