@@ -67,10 +67,7 @@ input::placeholder { color: var(--muted); }
 .assignment-card > small { color: var(--muted); font-size: calc(9px * var(--host-display-scale, 1)); line-height: 1.35; }
 .assignment-card.offline { border-color: #e8aaa7; background: var(--red-soft); }
 .assignment-card.offline > strong { color: var(--red); }
-.assignment-opening { font-size: calc(11px * var(--host-display-scale, 1)); color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
-.assignment-ending { margin-top: calc(-3px * var(--host-display-scale, 1)); color: var(--primary); font-weight: 700; }
-.assignment-card:has(.assignment-opening) { min-width: 0; align-content: start; }
-.assignment-card:has(.assignment-opening) > span {
+.assignment-card:has(.reader-ordinal) > span {
   display: flex;
   flex-wrap: wrap;
   row-gap: .25em;
@@ -93,13 +90,12 @@ input::placeholder { color: var(--muted); }
   padding: .15em .48em;
   font-weight: 900;
 }
-.assignment-card:has(.assignment-opening):has(.clear-assignment) > span { padding-right: calc(28px * var(--host-display-scale, 1)); }
 .assignment-card > strong:has(.assignment-amount) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4em; overflow-wrap: anywhere; }
 .assignment-amount { margin-left: auto; color: var(--muted); font-size: calc(11px * var(--host-display-scale, 1)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assignment-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) {
-  .assignment-card:has(.assignment-opening) { transition: transform 100ms ease-out; }
-  .assignment-card:has(.assignment-opening):active { transform: translateY(1px); }
+  .assignment-card { transition: transform 100ms ease-out; }
+  .assignment-card:active { transform: translateY(1px); }
 }
 .clear-assignment { position: absolute; right: calc(7px * var(--host-display-scale, 1)); top: calc(7px * var(--host-display-scale, 1)); border: 0; background: transparent; color: var(--muted); font-size: calc(10px * var(--host-display-scale, 1)); padding: calc(4px * var(--host-display-scale, 1)); }
 
@@ -185,7 +181,6 @@ footer > button { border: 1px solid var(--line); background: var(--paper); color
 #stageFinish, #stageReopen { margin-top: 6px; }
 #orderSummary { white-space: pre-line; margin-bottom: 8px; font-weight: 650; }
 #pickHint { color: var(--primary); }
-.eligible-group input[type=search] { margin-bottom: 9px; font-weight: 450; font-size: calc(14px * var(--host-display-scale)); }
 .host-tools button:hover:enabled, .stage-reader button:hover, #stageReopen:hover { box-shadow: 0 0 0 2px var(--focus-ring); }
 @media (prefers-reduced-motion: no-preference) {
   .host-tools button, .stage-reader button { transition: transform .15s; }
@@ -266,7 +261,6 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
   align-items: center; margin: 0 calc(-1 * var(--gutter)); gap: 9px;
   padding: 11px var(--gutter); background: color-mix(in srgb, var(--primary), #141228 49%); color: white;
 }
-.console-header svg { width: 34px; flex: none; color: #ffe2aa; }
 .console-header h1 { margin: 0; font-size: max(16px, calc(20px * var(--host-display-scale))); }
 .eyebrow, .clock-time { color: #fff3e3; font-weight: 500; font-size: var(--note); letter-spacing: .03em; }
 .clock-time { margin-left: auto; text-align: right; }
@@ -293,9 +287,16 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 #prep, .meeting-bar { font-size: var(--body); overflow-wrap: anywhere; }
 #prep.attention summary { color: #963e16; }
 .meeting-bar { flex-wrap: wrap; border: 0; gap: 4px; }
-.service-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 12px 0; padding: 4px; border-radius: 12px; background: var(--primary-soft); }
+.service-choice { display: grid; grid-template-columns: minmax(max-content,2fr) minmax(0,3fr); gap: 0; margin: 12px 0; padding: 4px; border-radius: 12px; background: var(--primary-soft); }
 .service-choice button { border: 0; font: inherit; font-weight: 650; color: var(--primary); background: transparent; border-radius: 9px; min-height: 36px; }
-.service-choice button span { font-size: var(--note); margin-left: 3px; }
+.service-choice button span { font-size: var(--note); margin-left: 3px; white-space: nowrap; }
+#utmostServiceTitle { font: inherit; overflow-wrap: anywhere; }
+@media (max-width: 360px) {
+  .service-choice { grid-template-columns: 1fr 2fr; }
+  .service-choice button { padding-inline: 2px; }
+}
+#readingUnit[hidden], #todaySharingNext:empty { display: none; }
+#utmostParagraphSummary { margin-left: auto; font-size: var(--note); }
 .service-choice button:hover { background: var(--paper); }
 .service-choice button[aria-pressed=true] { color: #fff; background: var(--primary); }
 .host-tools.host-actions { font-size: var(--body); margin-block: 12px 6px; }
@@ -311,14 +312,13 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .assignment-card:has(.clear-assignment) > span { padding-right: 38px; }
 .assignment-card > strong { color: var(--muted); font-size: max(16px, calc(19px * var(--host-display-scale))); }
 .assignment-card:has(.clear-assignment):not(.offline) > strong { color: var(--ink); }
-.assignment-card > small, .assignment-opening, .assignment-amount { font-size: var(--note); }
+.assignment-card > small, .assignment-amount { font-size: var(--note); }
 .assignment-card > small:empty { display: none; }
 .clear-assignment { top: 2px; right: 3px; padding: 4px 5px; min-height: 30px; font-size: var(--note); color: var(--primary); }
 .clear-assignment:hover { text-decoration: underline; }
 .eligible-group { margin-top: 15px; }
 .eligible-group h3 { align-items: center; }
 .eligible-group h3 > span { flex: none; }
-.eligible-group input[type=search] { font-size: var(--body); padding: 8px 10px; }
 .candidate-button { font-size: max(16px, calc(19px * var(--host-display-scale))); border-radius: 9px; text-align: center; gap: 3px; padding: 8px 3px; align-content: center; }
 .candidate-button strong, .candidate-button small { overflow-wrap: anywhere; text-wrap: balance; white-space: normal; }
 .candidate-button small { font-size: var(--note); font-weight: 500; }
@@ -337,6 +337,10 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 @media (max-height: 520px) {
   .console-header { padding-block: 6px; }
   .clock-time { font-size: 0; }
+  .service-choice, .host-tools.host-actions { margin-block: 6px; }
+  .today-sharing { margin-bottom: 7px; padding-block: 5px; }
+  .assignment-card { min-height: 60px; padding-block: 5px; }
+  .eligible-group { margin-top: 8px; }
   .host-worship-countdown { padding-block: 4px; margin-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

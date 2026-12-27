@@ -38,10 +38,6 @@
     <section id="consoleView" class="console-view hidden">
       <div class="host-clock-bar">
         <header class="host-clock-row console-header">
-          <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M5 24h30M10 29h20m-14 5h8M9 24a11 11 0 0 1 22 0M20 4v4M5 11l3 3m24 0 3-3"/>
-            <path d="M20 15v9m-3-6h6"/>
-          </svg>
           <div><h1>主持台</h1><span id="hostDay" class="eyebrow"></span></div>
           <div class="clock-time">台北時間<time id="hostClock" class="host-clock" aria-label="台北時間"></time></div>
         </header>
@@ -70,7 +66,7 @@
           <div id="stageNext" aria-live="polite"></div>
           <button id="stageFinish" type="button" hidden>完成並回封面</button>
         </div>
-        <button id="stageReopen" type="button" hidden>回到教材最後一頁</button>
+        <button id="stageReopen" type="button" hidden>回到朗讀最後一頁</button>
       </div>
       <div class="meeting-details">
       <details class="all-online">
@@ -90,7 +86,7 @@
       <div id="notice" class="notice hidden" role="alert"></div>
       <div class="host-actions service-choice" role="group" aria-label="安排朗讀">
         <button id="showScripture" type="button" aria-controls="scriptureGroup" aria-pressed="true">經文 <span id="scriptureCount"></span></button>
-        <button id="showUtmost" type="button" aria-controls="utmostGroup" aria-pressed="false">教材 <span id="utmostCount"></span></button>
+        <button id="showUtmost" type="button" aria-controls="utmostGroup" aria-pressed="false"><strong id="utmostServiceTitle">今日分享</strong> <span id="utmostCount"></span></button>
       </div>
       <div class="host-tools host-actions">
         <strong id="serviceProgress"></strong>
@@ -105,27 +101,23 @@
         </div>
         <div class="eligible-group">
           <h3><span>選擇同工</span><small id="scriptureTargetSummary" aria-live="polite"></small></h3>
-          <input id="scriptureSearch" name="scriptureSearch" type="search" autocomplete="off" placeholder="搜尋可安排的同工…" aria-label="搜尋經文朗讀同工" />
           <div id="scriptureEligibleList" class="eligible-list"></div>
         </div>
       </section>
 
       <section id="utmostGroup" class="service-group utmost-service" aria-labelledby="utmostServiceTitle" hidden>
-        <div class="section-heading">
-          <h2 id="utmostServiceTitle">竭誠獻上</h2>
-        </div>
         <section class="today-sharing" aria-labelledby="todaySharingTitle">
           <span id="todaySharingTitle">今日分享</span>
           <strong id="todaySharingName">讀取中…</strong>
           <small id="todaySharingNext"></small>
+          <small id="utmostParagraphSummary">正在計算段落…</small>
         </section>
-        <div class="assignment-group">
-          <h3>朗讀段落 <small id="utmostParagraphSummary">正在計算段落…</small></h3>
+        <div class="assignment-group" aria-label="朗讀段落">
+          <h3 id="readingUnit" hidden></h3>
           <div id="utmostAssignments" class="assignment-grid"></div>
         </div>
         <div class="eligible-group">
           <h3><span>選擇同工</span><small id="utmostTargetSummary" aria-live="polite"></small></h3>
-          <input id="utmostSearch" name="utmostSearch" type="search" autocomplete="off" placeholder="搜尋可安排的同工…" aria-label="搜尋教材朗讀同工" />
           <div id="utmostEligibleList" class="eligible-list"></div>
         </div>
       </section>

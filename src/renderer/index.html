@@ -18,14 +18,14 @@
 
     <div class="overlay-top">
       <div class="line title1">
-        <span id="dateText" class="date">6/30</span>
+        <span id="dateText" class="date" data-theme="plum">6/30</span>
         <span id="title1" class="title-main">早靈修班</span>
       </div>
       <div id="title2" class="line title2">歡迎聖靈與我們同在</div>
       <div id="title3" class="line title3">讓我們一起預備聖經</div>
     </div>
 
-    <div class="overlay-bottom">
+    <div class="overlay-bottom" data-theme="plum">
       <div id="scriptureLabel" class="line scripture-label">本日經文：</div>
       <div id="readingLines" class="reading"></div>
     </div>
@@ -156,7 +156,8 @@
           </div>
           <div class="song-editor">
           <div class="song-details">
-          <label class="worship-song-label">敬拜歌名 <span class="optional-label">貼上連結後自動辨識</span>
+          <p class="settings-group-label">敬拜影片</p>
+          <label class="worship-song-label">歌名 <span class="optional-label">貼上連結後自動辨識</span>
             <input type="text" id="inWorshipTitle" maxlength="128" placeholder="可自行輸入歌名" />
           </label>
           <div id="worshipUrlRow">
@@ -193,7 +194,7 @@
                 <input id="worshipStartSeconds" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="0" aria-label="開始秒數" aria-describedby="worshipStartHint" /><span>秒</span>
               </div>
               <div class="short-actions"><button type="button" data-adjust="start" value="-1" aria-label="開始減一秒">−1 秒</button><button type="button" data-adjust="start" value="1" aria-label="開始加一秒">+1 秒</button></div>
-              <p id="worshipStartHint" class="field-note">留空從頭播放</p>
+              <p id="worshipStartHint" class="field-note" hidden>留空從頭播放</p>
             </div>
             <div class="worship-time" role="group" aria-labelledby="worshipEndLabel">
               <span id="worshipEndLabel" class="worship-time-label">結束</span>
@@ -202,11 +203,11 @@
                 <input id="worshipEndSeconds" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="0" aria-label="結束秒數" aria-describedby="worshipEndHint" /><span>秒</span>
               </div>
               <div class="short-actions"><button type="button" data-adjust="end" value="-1" aria-label="結束減一秒">−1 秒</button><button type="button" data-adjust="end" value="1" aria-label="結束加一秒">+1 秒</button></div>
-              <p id="worshipEndHint" class="field-note">留空播到結尾</p>
+              <p id="worshipEndHint" class="field-note" hidden>留空播到結尾</p>
             </div>
           </div>
           <div class="short-actions preview-actions"><button id="tryIn" type="button" disabled>試聽開頭 5 秒</button><button id="tryOut" type="button" disabled>試聽結尾 10 秒</button></div>
-          <p class="field-note">試聽後自動暫停。正式播放結束後進入經文。</p>
+          <p class="field-note">時間留空時播放完整影片。試聽結束會自動暫停。</p>
           <details id="worshipAdvanced" class="settings-disclosure">
             <summary><span>聲音淡入淡出</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
@@ -237,22 +238,24 @@
       </section>
 
       <section id="settingsDaily" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabDaily" tabindex="0" hidden>
-        <fieldset>
-          <legend>經文與教材</legend>
-          <div class="settings-reading-preview">
-            經文範圍<strong id="refPreview"></strong>
-            靈修教材<strong id="materialPreview" role="status" aria-live="polite">正在確認教材…</strong>
+        <section class="meeting-overview" aria-labelledby="dailyHeading">
+          <div class="settings-row">
+            <h3 id="dailyHeading">本次聚會</h3>
+            <button type="button" id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
           </div>
-          <input type="hidden" id="inScheduleUrl" />
-          <label class="inline"><input type="checkbox" id="scheduleEnabled" /> 自動更新靈修進度</label>
-          <p class="field-note">依台北時間切換，敬拜和閱讀中會等回到封面再換日。</p>
-          <label class="inline">切換至下次聚會 <input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
-          <p class="field-note">週二至週五聚會。週五切換後至週一，預備下個週二。</p>
-          <p class="field-note" id="preparationDate" role="status"></p>
-          <button id="btnScheduleNow" class="full-btn secondary-btn"><span>立即更新進度</span></button>
+          <dl class="meeting-values">
+            <div><dt id="meetingDateLabel">聚會日期</dt><dd id="preparationDate" role="status"></dd></div>
+            <div><dt>經文範圍</dt><dd id="refPreview"></dd></div>
+            <div><dt>靈修分享</dt><dd id="materialPreview" role="status">確認中…</dd></div>
+          </dl>
           <p id="scheduleStatus" class="hint" role="status"></p>
+        </section>
+        <fieldset>
+          <legend>聚會進度</legend>
+          <input type="hidden" id="inScheduleUrl" />
+          <label class="settings-row">依排程更新經文與分享<input type="checkbox" id="scheduleEnabled" /></label>
           <details class="settings-disclosure" id="manualScriptureSettings">
-            <summary><span>手動調整經文</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+            <summary><span>手動調整經文範圍</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
             <div class="settings-disclosure-body">
               <label for="bkBook">書卷</label>
               <select id="bkBook" class="ref-book" aria-label="書卷"></select>
@@ -266,31 +269,55 @@
               </div>
             </div>
           </details>
+          <label class="settings-row">切換至下次聚會<input id="preparationTime" name="preparationTime" autocomplete="off" type="time" required value="10:00" /></label>
+          <p class="field-note">台北時間週二至週五聚會。週五切換後預備下週二，聚會中會等回到封面再切換。</p>
         </fieldset>
         <fieldset>
-          <legend>封面內容</legend>
-          <label class="inline"><input type="checkbox" id="coverMaterialAuto" checked /> 經文下方自動顯示當日教材與篇次</label>
-          <details class="settings-disclosure" id="extraText">
-          <summary>編輯封面補充文字<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
-          <label class="settings-spaced-label">補充文字
-            <textarea id="inReading" rows="2" placeholder="輸入想放在經文下方的文字"></textarea>
-          </label>
-          <p class="field-note">自動顯示時會略過單獨一行的預設書名。休息日只顯示休息說明。</p>
-          </details>
-          <div class="settings-divider"></div>
-          <label class="inline"><input type="checkbox" id="dateAuto" /> 封面跟隨靈修日期</label>
-          <p class="field-note">手動日期只影響封面及公告。經文、教材和排班仍依上方靈修日期。</p>
-          <div class="date-row" id="manualDateFields">
-            <label>月份<select id="dateMonth"></select></label>
-            <label>日期<select id="dateDay"></select></label>
+          <legend>封面顯示</legend>
+          <label class="settings-row">日期跟隨聚會日<span id="coverDateValue"></span><input type="checkbox" id="dateAuto" /></label>
+          <div id="manualDateFields">
+            <div class="date-row">
+              <label>月份<select id="dateMonth"></select></label>
+              <label>日期<select id="dateDay"></select></label>
+            </div>
+            <p class="field-note">手動日期只影響封面和公告，經文與排班仍依聚會日。</p>
           </div>
+          <label class="settings-row">顯示當日書名與篇次<input type="checkbox" id="coverMaterialAuto" checked /></label>
+          <details class="settings-disclosure" id="extraText">
+            <summary>編輯補充文字<span id="extraTextValue"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+            <textarea id="inReading" aria-label="封面補充文字" rows="2" placeholder="輸入想放在經文下方的文字"></textarea>
+            <p class="field-note">自動顯示書名時，會略過單獨一行的「竭誠獻上」或當日書名。</p>
+          </details>
+          <p class="field-note" id="coverSummary"></p>
         </fieldset>
       </section>
 
       <section id="settingsGeneral" class="settings-pane" role="tabpanel" aria-labelledby="settingsTabGeneral" tabindex="0" hidden>
+        <div class="settings-column">
+          <fieldset>
+            <legend>封面照片</legend>
+            <div class="photo-setting">
+              <div id="photoPreview" aria-hidden="true"></div>
+              <div><p id="photoStatus" class="field-note"></p><button id="btnPickImage" type="button" class="full-btn secondary-btn">選擇照片</button></div>
+            </div>
+            <p class="field-note">也可以把照片拖到封面。配色可在主持台調整。</p>
+          </fieldset>
+          <fieldset>
+            <legend>閱讀操作</legend>
+            <label class="settings-row">固定顯示封面工具列<input type="checkbox" id="pinToolbar" name="pinToolbar" /></label>
+            <label class="settings-row">防止在經文首頁誤按 ← 回到敬拜<input type="checkbox" id="preventLeftArrowWorship" /></label>
+            <p class="field-note">開啟後仍可點「上一頁」回到敬拜。</p>
+            <details class="settings-disclosure">
+              <summary>快捷鍵與試聽操作<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+              <p class="field-note">按 ← → 翻頁，Esc 回封面。拖曳起點或終點時按 Esc 取消調整。試聽後按播放會從起點開始。</p>
+            </details>
+          </fieldset>
+        </div>
+        <div class="settings-column">
         <fieldset id="softwareUpdate">
           <legend>軟體更新</legend>
-          <p>目前版本 <strong id="appVer">—</strong>　最新版本 <strong id="latestVersion">—</strong></p>
+          <div class="settings-row">目前版本<strong id="appVer">—</strong></div>
+          <div class="settings-row">最新版本<strong id="latestVersion">—</strong></div>
           <p class="hint" id="softwareStatus" role="status"></p>
           <progress id="softwareProgress" max="100" aria-label="軟體下載進度" hidden></progress>
           <div class="short-actions">
@@ -299,21 +326,10 @@
           </div>
         </fieldset>
         <fieldset>
-          <legend>封面背景</legend>
-          <button id="btnPickImage" class="full-btn secondary-btn">選擇背景圖片</button>
-          <p class="hint">也可以將圖片拖曳到主畫面。</p>
-        </fieldset>
-        <fieldset>
-          <legend>閱讀操作</legend>
-          <label class="inline"><input type="checkbox" id="pinToolbar" name="pinToolbar" /> 固定顯示封面工具列</label>
-          <p class="field-note">方向鍵 ← → 翻頁，Esc 回封面。拖曳 IN 或 OUT 時按 Esc 取消調整。試聽後按播放鍵會從 IN 開始。</p>
-          <label class="inline"><input type="checkbox" id="preventLeftArrowWorship" /> 防止在經文第一頁誤按左方向鍵返回敬拜</label>
-          <p class="field-note">仍可點選「上一頁」返回，避免鍵盤誤觸。</p>
-        </fieldset>
-        <details class="settings-disclosure settings-section-disclosure" id="cacheSettings">
-          <summary><span>快取管理</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+        <legend>進階設定</legend>
+        <details class="settings-disclosure" id="cacheSettings">
+          <summary>媒體快取<span id="cacheSize">計算中…</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
           <div class="settings-disclosure-body">
-            <p class="hint">目前使用：<span id="cacheSize">計算中...</span></p>
             <label>保留天數
               <select id="cacheKeepDays">
                 <option value="7">7 天</option>
@@ -328,19 +344,18 @@
             <p id="cacheMsg" class="hint" role="status"></p>
           </div>
         </details>
-        <fieldset>
-          <legend>下載工具 yt-dlp</legend>
-          <p class="field-note">每次啟動時，下載工具會在背景自動更新。</p>
-          <p id="ytDlpVersion" class="hint">版本讀取中…</p>
-          <p id="ytDlpStatus" class="hint" role="status">尚未確認最新版本</p>
           <details class="yt-dlp-manual settings-disclosure">
-            <summary><span>手動檢查／重試更新</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+            <summary>影片下載工具 yt-dlp<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></summary>
+            <p class="field-note">每次啟動時，下載工具會在背景自動更新。</p>
+            <p id="ytDlpVersion" class="hint">版本讀取中…</p>
+            <p id="ytDlpStatus" class="hint" role="status">尚未確認最新版本</p>
             <div class="worship-range-row settings-disclosure-body">
               <button id="btnYtDlpCheck" class="full-btn secondary-btn" type="button">檢查版本</button>
               <button id="btnYtDlpUpdate" class="full-btn secondary-btn" type="button">立即更新下載工具</button>
             </div>
           </details>
         </fieldset>
+        </div>
       </section>
     </div>
   </div>

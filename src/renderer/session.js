@@ -63,8 +63,7 @@ function showSongScope() {
   renderSongWeek();
   $('songToday').hidden = !other;
   $('songDefault').hidden = !arranged;
-  $('songDayHint').textContent = (arranged ? '使用單日設定' : '沿用預設曲目') +
-    (other ? '，只修改這一天，不影響本次聚會。' : '，修改只存到這台電腦的這一天。');
+  $('songDayHint').textContent = '變更只套用到 ' + songDay.slice(5).replace('-', '/') + (other ? '，不影響本次聚會。' : ' 的敬拜影片。');
   $('songConfirm').hidden = other;
   $('songs').dispatchEvent(new Event('check-selection'));
 }
@@ -143,7 +142,8 @@ function sendStage(step = flowStep) {
     lastStage = serialized;
     window.api.sendStage(stage);
   }
-  $('preparationDate').textContent = (liveDate ? '聚會日期已鎖定 ' : '預備聚會 ') + date;
+  $('meetingDateLabel').textContent = liveDate ? '聚會日期已鎖定' : '聚會日期';
+  $('preparationDate').textContent = date.replaceAll('-', '/') + ' 週' + '日一二三四五六'[new Date(date).getUTCDay()];
   $('currentMeeting').textContent = '本次聚會　' + date.slice(5).replace('-', '/');
   $('currentScripture').textContent = stage.rest ? '休息日' : stage.scripture || '經文待確認';
   $('currentMaterial').textContent = $('materialPreview').textContent || coverMaterial();
@@ -301,7 +301,7 @@ function setLiveStep(step) {
 function setupSession() {
   setupVideoControls();
   window.addEventListener('storage', event => {
-    if (event.key === 'hostTheme') $('settingsPanel').dataset.theme = event.newValue || 'plum';
+    if (event.key === 'hostTheme' || event.key === null) applyLocalTheme();
   });
   savedCutoff = cfg.preparationTime;
   DevotionalDate.configure(savedCutoff);

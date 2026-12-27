@@ -200,6 +200,7 @@ function rendererHarnessSource() {
     'splitUtmostVerseCitation',
     'createUtmostPage',
     'buildMaterialPages',
+    'plainBookTitle',
     'createUtmostPageElement',
     'renderFlowPageContent',
     'flowContentOverflows',
@@ -1084,18 +1085,17 @@ async function run() {
           date: '12月25日', title: '分段朗讀', verse: '今日經文', body: longFirst + '\n\n' + shortLast
         })});
         const stop = document.querySelector('.utmost-stop');
-        const badges = Array.from(document.querySelectorAll('.utmost-heading .reader-ordinal'));
         return { fit, count: document.querySelectorAll('.utmost-stop').length,
-          badges: badges.map(el => el.textContent),
-          visible: badges.every(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-            el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1),
+          heading: document.querySelector('.utmost-heading').textContent,
+          badges: document.querySelectorAll('.utmost-heading .reader-ordinal, .utmost-reader-guide').length,
           labelCount: document.querySelectorAll('.utmost-body .scripture-reader').length,
           inline: getComputedStyle(stop).display, next: stop.nextSibling.textContent,
           paragraphs: Array.from(document.querySelectorAll('.utmost-paragraph'), el => el.textContent) };
       })()`);
       assert.equal(splitReading.count, 1);
-      assert.deepEqual(splitReading.badges, ['第 1 位', '第 2 位']);
-      assert.ok(splitReading.visible);
+      assert.equal(splitReading.badges, 0);
+      assert.match(splitReading.heading, /《竭誠獻上》.*分段朗讀/);
+      assert.doesNotMatch(splitReading.heading, /第\s*\d+\s*位/);
       assert.equal(splitReading.labelCount, 0);
       assert.equal(splitReading.inline, 'inline');
       assert.equal(splitReading.next, '下一位從這一句開始。'.repeat(13));

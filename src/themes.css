@@ -1,4 +1,4 @@
-/* Scope the palette to the host document or to the settings panel only. */
+/* Host controls, local settings and cover accents share the user's palette. */
 [data-theme] {
   --primary: #704882;
   --primary-soft: #efe8f6;

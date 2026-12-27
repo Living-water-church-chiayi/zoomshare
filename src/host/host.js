@@ -71,6 +71,7 @@ function ensureCurrentHostDate() {
   if (currentHostDateKey && currentHostDateKey !== today) {
     resetDailyAssignments();
     currentUtmostSegments = utmostParagraphSegments('');
+    setReadingTitle(null);
     materialError = '';
   }
   currentHostDateKey = today;
@@ -276,7 +277,6 @@ function renderAssignmentCards(kind, segments, derived) {
         replace.onclick = event => {
           event.stopPropagation();
           activeSlots[kind] = index;
-          $(kind + 'Search').value = '';
           renderEligibleList(kind, derived);
           const target = [...$(kind + 'EligibleList').children].find(el => el.dataset.memberId === String(replacement.memberId));
           target?.click();
@@ -312,16 +312,6 @@ function renderAssignmentCards(kind, segments, derived) {
       amount.className = 'assignment-amount';
       amount.textContent = `${segment.characters} 字`;
       name.appendChild(amount);
-      const opening = document.createElement('div');
-      opening.className = 'assignment-opening';
-      opening.textContent = segment.opening;
-      card.appendChild(opening);
-      if (segment.ending) {
-        const ending = document.createElement('div');
-        ending.className = 'assignment-opening assignment-ending';
-        ending.textContent = '讀到「' + segment.ending + '」';
-        card.appendChild(ending);
-      }
     }
     card.appendChild(details);
 
@@ -346,12 +336,11 @@ function renderEligibleList(kind, derived) {
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
   target.textContent = `安排 ${segment.readerLabel || segment.label}`;
-  const query = $(kind + 'Search').value.trim().toLocaleLowerCase();
-  const candidates = eligibleCandidates(kind, derived).filter(member => member.name.toLocaleLowerCase().includes(query));
+  const candidates = eligibleCandidates(kind, derived);
   if (!candidates.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = query ? '找不到相符的同工' : currentState.snapshot.status === 'active' ? '目前沒有可安排的人在線' : '等待 Zoom 會議開始';
+    empty.textContent = currentState.snapshot.status === 'active' ? '目前沒有可安排的人在線' : '等待 Zoom 會議開始';
     container.appendChild(empty);
     return;
   }
@@ -414,7 +403,7 @@ function renderAllOnline(derived) {
       const matchedMembers = matchedMemberIds.map((memberId) => derived.membersById.get(memberId)).filter(Boolean);
       const roles = [];
       if (matchedMembers.some((member) => member.canReadScripture)) roles.push('讀經文');
-      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀教材');
+      if (matchedMembers.some((member) => member.canReadUtmost)) roles.push('讀' + $('utmostServiceTitle').textContent);
       const memberNames = matchedMembers.map((member) => member.name).join('、');
       details.textContent = `${memberNames || '服務名單成員'}${roles.length ? `・${roles.join('、')}` : ''}`;
     } else details.textContent = '未列入服務名單';
@@ -450,7 +439,7 @@ function renderRoster(roster) {
     identity.append(name, aliases);
     const roles = [];
     if (member.canReadScripture) roles.push('經文');
-    if (member.canReadUtmost) roles.push('教材');
+    if (member.canReadUtmost) roles.push($('utmostServiceTitle').textContent);
     const status = document.createElement('span');
     status.textContent = member.enabled ? (roles.join('、') || '未設定服事') : '未啟用';
     row.append(identity, status);
@@ -461,7 +450,7 @@ function renderRoster(roster) {
 function selectedOnlineDepartures(derived) {
   const onlineIds = new Set(derived.onlineMembers.map((member) => String(member.memberId)));
   const departed = [];
-  for (const [kind, label] of [['scripture', '經文'], ['utmost', '教材']]) {
+  for (const [kind, label] of [['scripture', '經文'], ['utmost', $('utmostServiceTitle').textContent]]) {
     for (const memberId of new Set(selected[kind].filter(Boolean))) {
       if (!previousOnlineMemberIds.has(memberId) || onlineIds.has(memberId)) continue;
       const member = derived.membersById.get(memberId);
@@ -593,7 +582,7 @@ function chooseCandidate(event) {
     return;
   }
   if (kind === 'utmost' && selected.scripture.includes(memberId)) {
-    showNotice('今天讀經文或負責分享的人，不能再安排朗讀教材。');
+    showNotice('今天已讀經文或負責分享的人，無法再安排朗讀。');
     return;
   }
   const existingIndex = values.indexOf(memberId);
@@ -617,9 +606,8 @@ function chooseCandidate(event) {
   const next = values.findIndex((value, i) => !value && i > index && segments[i]?.active !== false);
   const first = values.findIndex((value, i) => !value && segments[i]?.active !== false);
   activeSlots[kind] = next >= 0 ? next : first >= 0 ? first : index;
-  $(kind + 'Search').value = '';
   renderState(currentState);
-  if (removedFromUtmost) showNotice('此人已改為讀經文，因此已從教材朗讀安排移除。');
+  if (removedFromUtmost) showNotice('已改為讀經文，並移除原本的朗讀安排。');
   saveAssignments();
 }
 
@@ -644,17 +632,23 @@ function activateAssignment(event) {
   renderState(currentState);
 }
 
+function setReadingTitle(result) {
+  const book = result?.label?.replace(/^[《\s]+|[》\s]+$/g, '') || (result?.ok ? '竭誠獻上' : '');
+  materialName = book;
+  const name = book === '自訂教材' ? result.title : book === '靈修教材' ? '' : book;
+  $('utmostServiceTitle').textContent = name ? `《${name.replace(/^《+|》+$/g, '')}》` : '今日分享';
+  const unit = book === '嚴肅會禱告手冊' ? result.title || result.entries?.map(item => item.id).join('、') : '';
+  $('readingUnit').textContent = unit || '';
+  $('readingUnit').hidden = !unit;
+}
+
 function applyMaterial(result) {
   if (result?.dateKey && result.dateKey !== taipeiDateKey()) return;
   ensureCurrentHostDate();
-  materialName = result?.label || '竭誠獻上';
+  setReadingTitle(result);
   const body = result?.ok ? String(result.body || '') : '';
   currentUtmostSegments = result?.entries?.[0]?.id ? manualParagraphSegments(body)
     : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
-  $('utmostServiceTitle').textContent = result?.entries?.[0]?.id
-    ? (materialName === '自訂教材' ? '自訂教材・' : '嚴肅會・') + result.title
-    : materialName === '竭誠獻上' ? '《竭誠獻上》' : materialName;
-  $('todaySharingTitle').textContent = materialName === '嚴肅會禱告手冊' ? '今日嚴肅會分享' : '今日分享';
   materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';
   if (currentState) renderState(currentState);
 }

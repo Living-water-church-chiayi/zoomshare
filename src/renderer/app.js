@@ -209,9 +209,14 @@ function materialLabel() {
   return (cachedUtmostDateKey === appDateKey() && cachedUtmost?.label) || '靈修教材';
 }
 
+function plainBookTitle(label) {
+  return String(label || '').trim().replace(/^[《\s]+|[》\s]+$/g, '');
+}
+
 function coverMaterial() {
   if (cachedUtmostDateKey !== appDateKey() || !cachedUtmost) return '教材待確認';
-  const { label, entries, plannedKeys, rest, title } = cachedUtmost;
+  const { entries, plannedKeys, rest, title } = cachedUtmost;
+  const label = plainBookTitle(cachedUtmost.label);
   if (rest) return title || '暫停聚會';
   const keys = plannedKeys || entries?.map(entry => entry.id).filter(Boolean) || [];
   if (label === '嚴肅會禱告手冊' && keys.length) {
@@ -238,16 +243,23 @@ function applyCover(backgroundUrl) {
   const rl = $('readingLines');
   rl.innerHTML = '';
   const auto = cfg.coverMaterialAuto !== false;
+  const bookLine = coverMaterial();
   let includeUtmost = !auto;
   const extra = (cfg.readingExtra || '').split('\n').map(s => s.trim()).filter(Boolean).flatMap(line => {
-    if (!/^(?:竭誠獻上|《\s*竭誠獻上\s*》)$/.test(line)) return [line];
+    if (auto && cachedUtmostDateKey === appDateKey() && (plainBookTitle(line) === plainBookTitle(bookLine) ||
+        plainBookTitle(line) === plainBookTitle(cachedUtmost?.label))) return [];
+    if (plainBookTitle(line) !== '竭誠獻上') return [line];
     if (!includeUtmost) return [];
     includeUtmost = false;
     return ['《竭誠獻上》'];
   });
-  const lines = cachedRest() ? [coverMaterial()] : [scriptureIsCurrent() ? formatRef() : '讀經進度待更新',
-    ...(auto ? [coverMaterial()] : []), ...extra];
-  if (cachedUtmostDateKey !== appDateKey()) $('materialPreview').textContent = '正在確認教材…';
+  const lines = cachedRest() ? [bookLine] : [scriptureIsCurrent() ? formatRef() : '讀經進度待更新',
+    ...(auto ? [bookLine] : []), ...extra];
+  if (cachedUtmostDateKey !== appDateKey()) $('materialPreview').textContent = '正在確認分享內容…';
+  updateRefPreview();
+  $('coverDateValue').textContent = $('dateText').textContent;
+  $('extraTextValue').textContent = extra.length ? `${extra.length} 行` : cfg.readingExtra?.trim() ? '已略過書名' : '無';
+  $('coverSummary').textContent = cachedRest() ? '休息日只顯示休息說明。' : '';
   lines.forEach((line) => {
     if (!line) return;
     const div = document.createElement('div');
@@ -262,7 +274,6 @@ function applyCover(backgroundUrl) {
   });
 
   if (backgroundUrl !== null && backgroundUrl !== undefined) setBackground(backgroundUrl);
-  applyFillMode();
 }
 
 function setBackground(url) {
@@ -271,11 +282,9 @@ function setBackground(url) {
   $('canvas').classList.toggle('no-background', !hasBackground);
   $('bgImage').style.backgroundImage = image;
   $('bgBlur').style.backgroundImage = image;
-}
-
-function applyFillMode() {
-  const blur = $('bgBlur');
-  blur.classList.remove('black');
+  $('photoPreview').style.backgroundImage = hasBackground ? image : '';
+  $('photoStatus').textContent = hasBackground ? '已選擇封面照片' : '尚未選擇照片';
+  $('btnPickImage').textContent = hasBackground ? '更換照片' : '選擇照片';
 }
 
 // ---------- 本日經文下拉選單 ----------
@@ -320,7 +329,9 @@ function formatRef() {
   if (sc === ec) return sv === ev ? `${book}${sc}:${sv}` : `${book}${sc}:${sv}-${ev}`;
   return `${book}${sc}:${sv}-${ec}:${ev}`;
 }
-function updateRefPreview() { const el = $('refPreview'); if (el) el.textContent = formatRef(); }
+function updateRefPreview() {
+  $('refPreview').textContent = cachedRest() ? '休息日' : scriptureIsCurrent() ? formatRef() : '讀經進度待更新';
+}
 
 function currentRefPayload() {
   return {
@@ -429,7 +440,7 @@ async function applySchedule(manual, forceRefresh = false) {
   if (!r.ok) { const m = '讀取失敗：' + (r.error || ''); if (st) st.textContent = m; if (manual) toast(m, 4000); return false; }
   if (!r.found) { const m = '找不到 ' + systemDateMD() + ' 的排程'; if (st) st.textContent = m; if (manual) toast(m, 3500); return false; }
   if (applyScheduleRow(r.row, r.date)) {
-    const m = (r.stale ? '沿用離線排程 ' : '已更新 ') + systemDateMD() + '：' + formatRef();
+    const m = r.stale ? '沿用離線排程 ' + systemDateMD() + '：' + formatRef() : '已更新讀經進度';
     if (st) st.textContent = m;
     if (manual) toast(m, 3000);
     return !r.stale;
@@ -1622,7 +1633,7 @@ function createUtmostPage(data) {
 function buildMaterialPages(data) {
   if (!data.entries) {
     const page = createUtmostPage(data);
-    if (data.ok && data.body && (!data.label || data.label === '竭誠獻上')) {
+    if (data.ok && data.body && (!data.label || plainBookTitle(data.label) === '竭誠獻上')) {
       const readers = window.AssignmentShared.utmostReadingSegments(data.body).filter(reader => reader.active);
       if (readers.length > 1) page.readers = readers.map(reader => reader.readerLabel);
       page.stops = readers
@@ -1727,6 +1738,7 @@ function createUtmostPageElement(page) {
   }
   const sheet = document.createElement('article');
   sheet.className = page.section ? 'utmost-sheet material-sheet' : 'utmost-sheet';
+  if (page.readers && !page.section) sheet.classList.add('devotional-sheet');
   if (page.manual) sheet.classList.add('manual-sheet');
   const regularScale = Number.isFinite(page.regularScale) ? Math.max(UTMOST_MIN_REGULAR_SCALE, Math.min(1, page.regularScale)) : 1;
   const extremeScale = Number.isFinite(page.extremeScale) ? Math.max(0.0001, Math.min(1, page.extremeScale)) : 1;
@@ -1740,7 +1752,8 @@ function createUtmostPageElement(page) {
   heading.className = 'utmost-heading';
   const kicker = document.createElement('div');
   kicker.className = 'utmost-kicker';
-  kicker.textContent = ['《' + (page.label || '竭誠獻上') + '》', page.unit || page.date].filter(Boolean).join(' · ');
+  const book = plainBookTitle(page.label) || '竭誠獻上';
+  kicker.textContent = [`《${book}》`, page.unit || page.date].filter(Boolean).join(' · ');
   if (page.section) {
     const progress = document.createElement('span');
     progress.className = 'material-progress';
@@ -1749,16 +1762,9 @@ function createUtmostPageElement(page) {
   }
   const title = document.createElement('h2');
   title.className = 'utmost-title';
-  title.textContent = page.title && !/^《?竭誠獻上》?$/.test(page.title) ? page.title : '';
+  title.textContent = page.title && plainBookTitle(page.title) !== book ? page.title : '';
   title.hidden = !title.textContent;
   heading.append(kicker, title);
-  if (page.readers) {
-    const guide = document.createElement('div');
-    guide.className = 'utmost-reader-guide';
-    if (page.readers.length === 2) heading.classList.add('has-reader-pair');
-    for (const label of page.readers) guide.appendChild(readerCue(label));
-    heading.appendChild(guide);
-  }
   sheet.appendChild(heading);
 
   const verseCard = document.createElement('section');
@@ -2302,7 +2308,7 @@ function acceptDevotional(result, dateKey) {
   const preview = $('materialPreview');
   if (preview) {
     const status = cachedUtmost.ok ? (!cachedUtmost.rest && !cachedUtmost.entries?.[0]?.id && cachedUtmost.title) : result?.error;
-    const duplicate = cachedUtmost.label === '竭誠獻上' && /^《?竭誠獻上》?$/.test(status);
+    const duplicate = plainBookTitle(cachedUtmost.label) === plainBookTitle(status);
     preview.textContent = [coverMaterial(), !duplicate && status, result?.stale ? '沿用本日內容' : ''].filter(Boolean).join('・');
   }
   applyCover(null);
@@ -4052,11 +4058,17 @@ function setupSettingsTabs() {
   });
 }
 
+function applyLocalTheme() {
+  let theme = 'plum';
+  try { theme = localStorage.getItem('hostTheme') || theme; } catch { /* Storage unavailable. */ }
+  for (const el of document.querySelectorAll('#dateText, .overlay-bottom, #settingsPanel')) el.dataset.theme = theme;
+}
+
 let settingsOpener = null;
 
 function openSettings(tab) {
   syncSongDay();
-  try { $('settingsPanel').dataset.theme = localStorage.getItem('hostTheme') || 'plum'; } catch { /* Keep default. */ }
+  applyLocalTheme();
   if ($('settingsPanel').classList.contains('hidden')) {
     settingsOpener = document.activeElement === document.body ? $('btnSettings') : document.activeElement;
   }
@@ -4152,6 +4164,7 @@ async function init() {
   updateFlowDisplayScale();
   const { cfg: loaded, backgroundUrl } = await window.api.getConfig();
   cfg = loaded;
+  applyLocalTheme();
   setupSession();
   setupCoverUpdates();
   window.api.onDevotional?.(receiveDevotional);
@@ -4206,11 +4219,11 @@ async function init() {
     if (button.hasAttribute('aria-busy')) return;
     const label = button.querySelector('span');
     button.setAttribute('aria-busy', 'true');
-    label.textContent = '正在更新經文與教材…';
+    label.textContent = '正在更新…';
     try {
       const ok = await refreshDailyReadingData({ forceRefresh: true });
-      const message = ok ? '經文與靈修教材已更新' : utmostRefreshFailed
-        ? '教材更新失敗，請查看今日教材的提示。' : '教材已更新，讀經進度待確認。';
+      const message = ok ? '經文與靈修分享已更新' : utmostRefreshFailed
+        ? '更新失敗，請查看靈修分享的提示。' : '靈修分享已更新，讀經進度待確認。';
       toast(message, ok ? 2600 : 3600);
     } catch {
       toast('更新失敗，請稍後再試。', 3600);

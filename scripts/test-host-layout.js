@@ -160,12 +160,12 @@ async function run() {
     entries: [{ id: '下冊第15天' }, { id: '下冊第16天' }], body: '甲\n\n乙\n\n丙\n同段第二行\n\n丁\n\n戊'
   });
   const manualLabels = await window.webContents.executeJavaScript(`
-    ['utmostServiceTitle','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
+    ['utmostServiceTitle','readingUnit','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
   `);
-  assert.deepEqual(manualLabels, ['嚴肅會・下冊第15天、下冊第16天','今日嚴肅會分享','共 5 段・最多 4 人']);
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-opening'), el => el.textContent)"
-  ), ['甲','丙','丁','戊']);
+  assert.deepEqual(manualLabels, ['《嚴肅會禱告手冊》','下冊第15天、下冊第16天','今日分享','共 5 段・最多 4 人']);
+  assert.doesNotMatch(await evaluate("$('utmostAssignments').textContent"), /甲|乙|丙|丁|戊/);
+  assert.equal(await evaluate("document.querySelectorAll('.console-header svg, input[type=search]').length"), 0);
+  assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
   assert.deepEqual(await window.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent)"
   ), ['第 1 位・第 1–2 段','第 2 位・第 3 段','第 3 位・第 4 段','第 4 位・第 5 段']);
@@ -182,14 +182,15 @@ async function run() {
     summary: document.getElementById('utmostParagraphSummary').textContent,
     badges: Array.from(document.querySelectorAll('#utmostAssignments .reader-ordinal'), el => el.textContent),
     labels: Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent),
-    stop: document.querySelector('#utmostAssignments .assignment-ending')?.textContent,
-    start: document.querySelectorAll('#utmostAssignments .assignment-card')[1].querySelector('.assignment-opening')?.textContent
+    book: $('utmostServiceTitle').textContent, unitHidden: $('readingUnit').hidden,
+    cards: $('utmostAssignments').textContent
   })`);
   assert.equal(handoff.summary, '共 2 段・2 人朗讀');
   assert.deepEqual(handoff.badges, ['第 1 位','第 2 位']);
   assert.deepEqual(handoff.labels, ['第 1 位・第 1 段上半','第 2 位・第 1 段下半至第 2 段']);
-  assert.match(handoff.stop, /甲。」$/);
-  assert.match(handoff.start, /^乙/);
+  assert.equal(handoff.book, '《竭誠獻上》');
+  assert.ok(handoff.unitHidden);
+  assert.doesNotMatch(handoff.cards, /甲|乙|短句|讀到/);
   const refreshBaseline = { refreshCount, scriptureCurrentCount, utmostTodayCount };
   await window.webContents.executeJavaScript(`document.getElementById('refreshButton').click()`);
   await new Promise((resolve) => setTimeout(resolve, 150));
@@ -343,10 +344,8 @@ async function run() {
   await new Promise(resolve => setTimeout(resolve, 80));
   const results = await window.webContents.executeJavaScript(`(() => {
     const result = [activeSlots.scripture, $('stageChoices').children.length];
-    $('scriptureSearch').value = '林';
-    $('scriptureSearch').dispatchEvent(new Event('input'));
     result.push($('scriptureEligibleList').children.length);
-    $('scriptureEligibleList').firstChild.click();
+    $('scriptureEligibleList').querySelector('[data-member-id=utmost]').click();
     $('stageChoices').children[1].click();
     result.push($('stageChoices').children[1].getAttribute('aria-pressed'));
     result.push($('stageChoices').children[1].textContent);
@@ -364,7 +363,7 @@ async function run() {
     $('hostSize').dispatchEvent(new Event('change'));
     return result;
   })()`);
-  assert.deepEqual(results,[1, 2, 1, 'true', '第 2 位 林平安', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.deepEqual(results,[1, 2, pools.scripture.length, 'true', '第 2 位 林平安', ['utmost','reader'], ['reader','utmost'], true]);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
   const consumedKeys = await window.webContents.executeJavaScript(`(() => {
     const results = [];

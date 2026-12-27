@@ -18,7 +18,7 @@ function showService(kind) {
     $(item + 'Group').hidden = !visible;
     $(item === 'scripture' ? 'showScripture' : 'showUtmost').setAttribute('aria-pressed', String(visible));
   }
-  $('serviceProgress').textContent = kind === 'scripture' ? '經文分段' : '教材朗讀';
+  $('serviceProgress').textContent = kind === 'scripture' ? '經文分段' : '朗讀分段';
 }
 
 function clearEdits() {
@@ -79,9 +79,6 @@ function setupConsole() {
   }).observe(document.querySelector('.host-clock-bar'));
   setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
   setupDisplayOption('hostSize', updateHostDisplayScale);
-  for (const kind of ['scripture', 'utmost']) {
-    $(kind + 'Search').oninput = () => renderEligibleList(kind, stageRoster);
-  }
   $('swapPick').onclick = () => {
     swapping = !swapping;
     swapFirst = null;
@@ -130,7 +127,7 @@ function renderPreparation(stage) {
   const checks = [
     ['經文', stage.scripture || '尚未取得', !!stage.scripture],
     ['敬拜', [stage.title, stage.video].filter(Boolean).join(' · '), stage.video === '已備妥'],
-    ['教材', stage.material?.replace(/^《?竭誠獻上》?・?/, '') || (stage.material ? '已備妥' : '尚未取得'), !!stage.material],
+    ['朗讀', stage.material?.replace(/^(自訂|靈修)教材・?/, '') || '尚未取得', !!stage.material],
     ['分享', sharer || '尚未排定', !!sharer],
     ['名單', (state.roster?.length || 0) + ' 人', !!state.roster?.length]
   ];
@@ -169,7 +166,7 @@ function renderConsole(derived) {
     const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
     const slots = segments.flatMap((s, i) => s.active === false ? [] : [selected[kind][i]]);
     $(kind + 'Count').textContent = slots.length ? `${slots.filter(Boolean).length} / ${slots.length}` : '';
-    if (selected[kind].some(Boolean)) order.push((kind === 'scripture' ? '經文 ' : '教材 ') +
+    if (selected[kind].some(Boolean)) order.push((kind === 'scripture' ? '經文 ' : $('utmostServiceTitle').textContent + ' ') +
       selected[kind].map((id, i) => id ? name(kind, i) : '＿').join(' → '));
   }
   showService(serviceKind);
@@ -189,7 +186,8 @@ function renderConsole(derived) {
   const page = stage.date + '/' + kind + '/' + stage.page;
   if (page !== lastPage || !slots.includes(readingSlot)) readingSlot = slots[0];
   lastPage = page;
-  $('stagePage').textContent = (kind === 'scripture' ? '經文' : '教材') + ' · 第 ' + stage.page + ' / ' + stage.pages + ' 頁';
+  const book = $('utmostServiceTitle').textContent;
+  $('stagePage').textContent = (kind === 'scripture' ? '經文' : book) + ' · 第 ' + stage.page + ' / ' + stage.pages + ' 頁';
   const choices = $('stageChoices');
   choices.replaceChildren();
   for (const i of slots) {
@@ -202,9 +200,9 @@ function renderConsole(derived) {
   }
   const current = segments[readingSlot];
   const next = segments.findIndex((segment, i) => i > readingSlot && segment.active !== false);
-  const after = next >= 0 ? '下一位 ' + name(kind, next) : kind === 'scripture' ? '接著讀教材 · ' + name('utmost', 0) :
+  const after = next >= 0 ? '下一位 ' + name(kind, next) : kind === 'scripture' ? '接著讀' + book + ' · ' + name('utmost', 0) :
     stage.page === stage.pages ? '最後一頁' : '下一頁續讀';
-  $('stageNext').textContent = current ? current.label + (current.ending ? ' 讀到「' + current.ending + '」' : '') + ' · ' + after : '等待分段';
+  $('stageNext').textContent = current ? current.label + ' · ' + after : '等待分段';
   $('stageFinish').hidden = kind !== 'utmost' || stage.page !== stage.pages;
 }
 

@@ -153,9 +153,14 @@ async function run() {
   await js("$('softwareCheck').click()");
   await until("!$('softwareInstall').hidden");
   const originalInk = await js("getComputedStyle($('readingLines')).color");
-  await peer.webContents.executeJavaScript("$('hostTheme').value='ocean'; $('hostTheme').dispatchEvent(new Event('change'))");
-  await until("$('settingsPanel').dataset.theme === 'ocean'");
-  assert.equal(await js("getComputedStyle($('readingLines')).color"), originalInk);
+  for (const [theme, accent] of Object.entries({pine:'rgb(35, 94, 80)', walnut:'rgb(131, 76, 46)', plum:'rgb(112, 72, 130)', ocean:'rgb(23, 89, 151)'})) {
+    await peer.webContents.executeJavaScript(`$('hostTheme').value='${theme}'; $('hostTheme').dispatchEvent(new Event('change'))`);
+    await until(`$('settingsPanel').dataset.theme === '${theme}'`);
+    assert.deepEqual(await js(`[
+      getComputedStyle($('dateText')).backgroundColor, getComputedStyle($('scriptureLabel')).color,
+      getComputedStyle($('readingLines').parentNode).borderLeftColor, getComputedStyle($('readingLines')).color
+    ]`), [accent, accent, accent, originalInk]);
+  }
   peer.destroy();
   updates.hostClosed();
   await js("$('softwareInstall').click()");
@@ -244,6 +249,10 @@ async function run() {
   await example('pending');
   await js("cfg.scheduleEnabled=false;applyCover(null)");
   assert.deepEqual(await lines(),[await js('formatRef()'),'《竭誠獻上》']);
+  assert.deepEqual(await js(`(() => {
+    const page = createUtmostPageElement({ label:'《竭誠獻上》', title:'《竭誠獻上》', readers:['第 1 位・第 1 段'] });
+    return [page.querySelector('.utmost-heading').textContent, $('refPreview').textContent, $('coverDateValue').textContent];
+  })()`), ['《竭誠獻上》',await js('formatRef()'),'12/29']);
   await example('reading');
   await js("cfg.dateAuto=false;cfg.dateManual='12/28';cfg.readingExtra+='\\n《另一份教材》';applyCover(null)");
   assert.equal(await js("$('dateText').textContent"),'12/28');
