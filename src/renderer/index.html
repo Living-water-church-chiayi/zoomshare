@@ -293,11 +293,13 @@
         <div class="settings-column">
           <fieldset>
             <legend>封面照片</legend>
-            <div class="photo-setting">
-              <div id="photoPreview" aria-hidden="true"></div>
-              <div><p id="photoStatus" class="field-note"></p><button id="btnPickImage" type="button" class="full-btn secondary-btn">選擇照片</button></div>
+            <div id="photoPreview" aria-label="封面投影預覽" role="img" aria-describedby="photoStatus"></div>
+            <div class="photo-actions">
+              <button id="btnPickImage" type="button" class="secondary-btn">選擇照片</button>
+              <label class="inline" id="photoWholeLabel" hidden><input id="photoWhole" type="checkbox" />保留全圖</label>
+              <button id="photoReset" type="button" hidden>重設取景</button>
             </div>
-            <p class="field-note">也可以把照片拖到封面。配色可在主持台調整。</p>
+            <p id="photoStatus" class="field-note" role="status">可把照片拖到封面。配色可在主持台調整。</p>
           </fieldset>
           <fieldset>
             <legend>閱讀操作</legend>

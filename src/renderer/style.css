@@ -168,7 +168,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 .title2 { font-size: 5.6cqw; margin-top: .7cqh; }
 .title3 { font-size: 4.6cqw; margin-top: .7cqh; }
 /* Keep the photograph's verse across the top and its subject at right clear. */
-.canvas:not(.no-background) .overlay-top { top: 26.3cqh; }
+.canvas:not(.no-background) .overlay-top { top: 26.3cqh; left: 5.6cqw; }
 .canvas:not(.no-background) .title1 { font-size: 4.9cqw; }
 .canvas:not(.no-background) .title2 { font-size: 4.05cqw; }
 .canvas:not(.no-background) .title3 { font-size: 3.5cqw; }
@@ -182,7 +182,11 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 }
 .canvas:not(.no-background) .reading { font-size: 2.7cqw; }
 .canvas:not(.no-background) .scripture-label { font-size: 1.9cqw; }
-body:has(.toolbar.show, .toolbar :focus-visible) .canvas:not(.no-background) .overlay-bottom { bottom: 17cqh; }
+body:has(.toolbar.show, .toolbar :focus-visible):has(#settingsPanel.hidden) #canvas:not(.no-background) .overlay-bottom,
+body:has(#pinToolbar:checked) .canvas:not(.no-background) .overlay-bottom { bottom: 17cqh; }
+.canvas.whole-photo { background: #292630; }
+.canvas.whole-photo .bg-image { background-size: contain; background-position: center; }
+.canvas.whole-photo .overlay-top { left: 7.5cqw; }
 .scripture-label {
   font-family: var(--ui);
   font-size: 2.2cqw;
@@ -1686,8 +1690,17 @@ fieldset > .settings-row, :is(#settingsDaily, #settingsGeneral) .settings-disclo
 #manualScriptureSettings label { margin-bottom: 0; }
 .settings-column { min-width: 0; display: grid; gap: 36px; }
 .settings-column > fieldset:first-child { min-height: 215px; }
-.photo-setting { display: flex; align-items: center; gap: 16px; }
-#photoPreview { flex: none; width: 50%; aspect-ratio: 16/9; border-radius: 8px; background: radial-gradient(at top left, #fce1cd, #fffaf2) center top / cover no-repeat; background-color: #fff6ed; }
+#photoPreview { position: relative; width: 100%; aspect-ratio: 16/9; overflow: hidden; background: var(--wash); }
+#photoPreview .canvas { position: absolute; inset: 0; pointer-events: none; transform-origin: top left; }
+#photoPreview[role=slider] { cursor: grab; touch-action: none; user-select: none; }
+#photoPreview[role=slider]:active { cursor: grabbing; }
+#photoPreview:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.photo-actions { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 10px; }
+.settings .photo-actions label.inline { width: auto; margin: 0; min-height: 34px; gap: 6px; cursor: pointer; }
+.photo-actions button { font: 600 var(--caption) var(--ui); padding: 6px 10px; min-height: 34px; background: none; color: var(--primary); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.photo-actions button:hover:enabled { background: var(--primary-soft); }
+#photoReset { margin-left: auto; border-color: transparent; padding-inline: 4px; }
+#photoReset:disabled { opacity: .55; cursor: default; }
 .settings #btnPickImage { margin-top: 6px; }
 #settingsGeneral .short-actions { margin-top: 12px; }
 @media (max-width: 1130px) {

@@ -279,7 +279,7 @@ function applyCover(backgroundUrl) {
 
 // Only trim thin, neutral screenshot borders. A plain edge wider than the
 // limit belongs to the picture. Keep the original file and its colors intact.
-function photoBorderInsets(image) {
+function photoBorderInsets(image, bounds) {
   const { naturalWidth: w, naturalHeight: h } = image;
   const strip = document.createElement('canvas');
   const ctx = strip.getContext('2d', { willReadFrequently: true });
@@ -307,27 +307,136 @@ function photoBorderInsets(image) {
     return 0;
   }
   const top = edge(false, false), right = edge(true, true), bottom = edge(false, true), left = edge(true, false);
+  if (bounds) Object.assign(bounds, { width: w - left - right, height: h - top - bottom });
   if (!(top || right || bottom || left)) return '';
   // One source pixel, scaled to whichever dimension fills the canvas.
   const px = `max(${100 / (w - left - right)}cqw, ${100 / (h - top - bottom)}cqh)`;
   return [top, right, bottom, left].map(n => `calc(-${n} * ${px})`).join(' ');
 }
 
-// Explain the visible crop only in Settings. Use the actual projection size
-// and cover positioning, without assuming what is in the photograph.
-let photoDimensions;
-function updatePhotoPreview() {
-  if (!photoDimensions) return;
-  const { width, height } = photoDimensions;
+let photoDimensions, photoDrag;
+const defaultFrame = { x: .5, y: 0, whole: false };
+
+// Scale the actual cover layers together so the preview preserves font sizes,
+// line breaks, trimmed edges and the positions of the date and reading card.
+function mirrorCover() {
+  const preview = $('photoPreview');
   const canvas = $('canvas');
-  const layer = $('bgImage').getBoundingClientRect();
-  if (!layer.width || !layer.height) return;
-  const scale = Math.max(layer.width / width, layer.height / height);
-  const side = Math.round((width - canvas.clientWidth / scale) / 2);
-  const bottom = Math.round(height - (canvas.clientHeight - layer.top) / scale);
-  $('photoPreview').style.aspectRatio = `${canvas.clientWidth} / ${canvas.clientHeight}`;
-  const crop = [side > 0 && `左右各約 ${side} px`, bottom > 0 && `下方約 ${bottom} px`].filter(Boolean);
-  $('photoStatus').textContent = crop.length ? `滿版會裁去${crop.join('、')}，請確認邊緣文字。` : '照片可完整滿版顯示';
+  if (!preview.clientWidth || !canvas.clientWidth) return;
+  const copy = document.createElement('div');
+  copy.className = canvas.className;
+  copy.setAttribute('aria-hidden', 'true');
+  for (const layer of canvas.querySelectorAll('.bg-image, .overlay-top, .overlay-bottom')) {
+    const clone = layer.cloneNode(true);
+    clone.classList.remove('hidden');
+    clone.removeAttribute('id');
+    for (const item of clone.querySelectorAll('[id]')) item.removeAttribute('id');
+    copy.append(clone);
+  }
+  copy.style.transform = `scale(${preview.getBoundingClientRect().width / canvas.clientWidth})`;
+  preview.replaceChildren(copy);
+}
+
+function updatePhotoPreview() {
+  const canvas = $('canvas');
+  const preview = $('photoPreview');
+  const layer = $('bgImage');
+  const photo = photoDimensions;
+  const frame = photo?.frame || defaultFrame;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  preview.style.aspectRatio = `${w} / ${h}`;
+  const surplus = photo ? photo.bounds.width * h / photo.bounds.height - w : 0;
+  const cropped = Math.abs(surplus) >= .5 || !!photo?.inset;
+  const whole = cropped && frame.whole;
+  const axis = surplus > 0 ? 'x' : 'y';
+  const movable = !whole && Math.abs(surplus) >= .5;
+  canvas.classList.toggle('whole-photo', whole);
+  layer.style.inset = whole ? '' : photo?.inset || '';
+  layer.style.backgroundPosition = whole ? '' : `${frame.x * 100}% ${frame.y * 100}%`;
+  $('photoWholeLabel').hidden = !cropped;
+  $('photoWhole').checked = whole;
+  $('photoReset').hidden = !cropped;
+  $('photoReset').disabled = !whole && frame.x === .5 && frame.y === 0;
+  preview.setAttribute('role', movable ? 'slider' : 'img');
+  if (movable) {
+    preview.tabIndex = 0;
+    preview.setAttribute('aria-orientation', axis === 'x' ? 'horizontal' : 'vertical');
+    preview.setAttribute('aria-valuenow', Math.round(frame[axis] * 100));
+    preview.setAttribute('aria-valuetext', `從${axis === 'x' ? '左' : '上'}側起算 ${Math.round(frame[axis] * 100)}%`);
+    const span = axis === 'x' ? surplus : photo.bounds.height * w / photo.bounds.width - h;
+    photo.axis = axis;
+    photo.span = span * preview.getBoundingClientRect().width / w;
+  } else {
+    for (const attr of ['tabindex', 'aria-orientation', 'aria-valuenow', 'aria-valuetext']) preview.removeAttribute(attr);
+  }
+  const hint = whole ? '已顯示整張照片。取消勾選可回到滿版。'
+    : movable ? `${axis === 'x' ? '左右' : '上下'}拖曳或用方向鍵取景。保留全圖會留邊。`
+    : cropped ? '滿版已略去照片細邊。' : photo ? '照片已完整滿版顯示。' : '可把照片拖到封面。配色可在主持台調整。';
+  if ($('photoStatus').textContent !== hint) $('photoStatus').textContent = hint;
+  mirrorCover();
+}
+
+function setupPhotoPreview() {
+  const preview = $('photoPreview');
+  new ResizeObserver(updatePhotoPreview).observe(preview);
+  const observer = new MutationObserver(mirrorCover);
+  for (const layer of $('canvas').querySelectorAll('.overlay-top,.overlay-bottom')) {
+    observer.observe(layer, { subtree: true, childList: true, attributes: true });
+  }
+  $('pinToolbar').addEventListener('change', mirrorCover);
+  const apply = (changes, persist = true) => {
+    if (!photoDimensions) return;
+    Object.assign(photoDimensions.frame, changes);
+    updatePhotoPreview();
+    if (persist) {
+      cfg.photoFrame = { ...photoDimensions.frame, file: cfg.backgroundFile };
+      saveSettings();
+    }
+  };
+  const clamp = value => Math.min(1, Math.max(0, value));
+  $('photoWhole').onchange = () => apply({ whole: $('photoWhole').checked });
+  $('photoReset').onclick = () => apply(defaultFrame);
+  preview.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || preview.tabIndex < 0) return;
+    const { axis, frame, span } = photoDimensions;
+    photoDrag = { axis, span, id: event.pointerId, initial: frame[axis], start: event[axis === 'x' ? 'clientX' : 'clientY'] };
+    preview.setPointerCapture(event.pointerId);
+  };
+  preview.onpointermove = event => {
+    if (photoDrag?.id !== event.pointerId) return;
+    const { axis, initial, start, span } = photoDrag;
+    const delta = event[axis === 'x' ? 'clientX' : 'clientY'] - start;
+    apply({ [axis]: clamp(initial - delta / span) }, false);
+  };
+  preview.onpointerup = event => {
+    if (photoDrag?.id !== event.pointerId) return;
+    photoDrag = null;
+    apply({});
+  };
+  function cancelDrag() {
+    if (!photoDrag) return;
+    const { axis, initial } = photoDrag;
+    photoDrag = null;
+    apply({ [axis]: initial }, false);
+  }
+  preview.onlostpointercapture = cancelDrag;
+  preview.onkeydown = event => {
+    if (event.key === 'Escape' && photoDrag) {
+      event.stopPropagation();
+      cancelDrag();
+      return;
+    }
+    if (preview.tabIndex < 0 || photoDrag) return;
+    const { axis, frame } = photoDimensions;
+    const step = event.shiftKey ? .1 : .01;
+    const value = { ArrowLeft: frame[axis] - step, ArrowRight: frame[axis] + step,
+      ArrowUp: frame[axis] - step, ArrowDown: frame[axis] + step, Home: 0, End: 1 }[event.key];
+    if (!Number.isFinite(value)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    apply({ [axis]: clamp(value) });
+  };
 }
 
 function setBackground(url) {
@@ -336,22 +445,23 @@ function setBackground(url) {
   $('canvas').classList.toggle('no-background', !hasBackground);
   const layer = $('bgImage');
   layer.style.backgroundImage = image;
-  layer.style.inset = '';
+  photoDrag = null;
   photoDimensions = null;
-  $('photoPreview').style.aspectRatio = '';
+  updatePhotoPreview();
   if (hasBackground) {
     const source = new Image();
     const current = layer.style.backgroundImage;
     source.src = url;
     source.decode().then(() => {
       if (layer.style.backgroundImage !== current) return;
-      layer.style.inset = photoBorderInsets(source);
-      photoDimensions = { width: source.naturalWidth, height: source.naturalHeight };
+      const saved = cfg.photoFrame?.file === cfg.backgroundFile ? cfg.photoFrame : null;
+      const bounds = { width: source.naturalWidth, height: source.naturalHeight };
+      let inset = '';
+      try { inset = photoBorderInsets(source, bounds); } catch { /* Keep the untrimmed source. */ }
+      photoDimensions = { bounds, inset, frame: { ...defaultFrame, ...saved } };
       updatePhotoPreview();
     }).catch(() => { /* Native cover remains available for unreadable edge pixels. */ });
   }
-  $('photoPreview').style.backgroundImage = hasBackground ? image : '';
-  $('photoStatus').textContent = hasBackground ? '已選擇封面照片' : '尚未選擇照片';
   $('btnPickImage').textContent = hasBackground ? '更換照片' : '選擇照片';
 }
 
@@ -3354,8 +3464,9 @@ async function useImagePath(srcPath) {
   try {
     const r = await window.api.saveBackground(srcPath);
     if (!r || !r.url) throw new Error((r && r.error) || '無法儲存背景圖片');
-    setBackground(r.url);
     cfg.backgroundFile = r.fileName;
+    cfg.photoFrame = null;
+    setBackground(r.url);
     toast('背景已更新');
     return true;
   } catch (error) {
@@ -4343,6 +4454,7 @@ async function init() {
   setupFlowFooterReveal();
   setupSettingsTextSelection();
   setupSettingsTabs();
+  setupPhotoPreview();
   window.api.onWindowPointerActivity(handleWindowPointerActivity);
   window.api.onHostReadingArrow(handleHostReadingArrow);
   $('btnMin').addEventListener('click', () => window.api.minimizeWindow());

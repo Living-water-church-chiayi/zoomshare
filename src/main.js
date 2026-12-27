@@ -1520,6 +1520,11 @@ function sanitizeConfig(input) {
     }
   }
   const backgroundFile = isSafeBackgroundFileName(value.backgroundFile) ? value.backgroundFile : '';
+  const frame = value.photoFrame;
+  const photoFrame = backgroundFile && isPlainObject(frame) && frame.file === backgroundFile
+    ? { file: backgroundFile, x: Number.isFinite(frame.x) ? Math.max(0, Math.min(1, frame.x)) : .5,
+        y: Number.isFinite(frame.y) ? Math.max(0, Math.min(1, frame.y)) : 0, whole: frame.whole === true }
+    : null;
   const book = Object.prototype.hasOwnProperty.call(BIBLE_GATEWAY_BOOKS, value.scriptureBook)
     ? value.scriptureBook : DEFAULT_CONFIG.scriptureBook;
   const volume = Number(value.musicVolume);
@@ -1541,6 +1546,7 @@ function sanitizeConfig(input) {
     dateAuto: value.dateAuto !== false,
     dateManual: boundedString(value.dateManual, '', 32),
     backgroundFile,
+    photoFrame,
     fillMode,
     musicUrl: boundedString(value.musicUrl, '', 4096),
     worshipUrl, worshipByDate,

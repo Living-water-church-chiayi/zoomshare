@@ -114,6 +114,32 @@ async function run() {
     setBackground('');
     return results;
   })()`), [true, true, true]);
+  // A broad photo has a horizontal crop. Moving it should preserve both the
+  // aspect ratio and the actual projection overlay in the live preview.
+  await js(`(() => {
+    const image = document.createElement('canvas');
+    image.width = 2400; image.height = 900;
+    const ctx = image.getContext('2d');
+    ctx.fillStyle = '#367a51'; ctx.fillRect(0,0,2400,900);
+    setBackground(image.toDataURL());
+    openSettings('general');
+  })()`);
+  await until(`$('photoPreview').getAttribute('aria-orientation') === 'horizontal' && $('photoPreview').querySelector('.date')`);
+  assert.deepEqual(await js(`(() => {
+    const preview = $('photoPreview');
+    const result = [preview.querySelector('.reading').textContent === $('readingLines').textContent,
+      preview.querySelectorAll('[id]').length, $('photoReset').disabled];
+    preview.dispatchEvent(new KeyboardEvent('keydown', {key:'End',bubbles:true}));
+    result.push(getComputedStyle($('bgImage')).backgroundPosition, getComputedStyle(preview.querySelector('.bg-image')).backgroundPosition);
+    $('photoWhole').click();
+    result.push(getComputedStyle($('bgImage')).backgroundSize, preview.tabIndex);
+    $('photoWhole').click();
+    result.push(getComputedStyle($('bgImage')).backgroundPosition);
+    $('photoReset').click();
+    result.push(getComputedStyle($('bgImage')).backgroundPosition, getComputedStyle($('bgImage')).backgroundSize);
+    closeSettings(); setBackground('');
+    return result;
+  })()`), [true,0,true,'100% 0%','100% 0%','contain',-1,'100% 0%','50% 0%','cover']);
   const preview = async name => {
     if (!process.env.UPDATE_PREVIEW) return;
     await wait(260);

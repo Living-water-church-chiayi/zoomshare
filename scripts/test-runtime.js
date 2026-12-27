@@ -4379,6 +4379,16 @@ test('daily worship slots round-trip through the real config file independently 
     assert.deepEqual(plain(loaded.worshipByDate),{'2026-12-29':tue,'2026-12-30':wed});
     assert.equal(loaded.scriptureDateKey,'2026-12-28');
     for (const key of Object.keys(song)) assert.equal(loaded[key],song[key]);
+    const file = 'bg_123_01234567.png';
+    const photoFrame = { file, x: .26, y: .8, whole: true };
+    await fsp.writeFile(path.join(dir, 'config.json'), JSON.stringify({ ...loaded, backgroundFile: file }));
+    await fresh().writeConfig({ ...loaded, backgroundFile: file, photoFrame });
+    const framed = await fresh().readConfig();
+    assert.deepEqual(plain(framed.photoFrame), photoFrame);
+    assert.deepEqual(plain(framed.worshipByDate), plain(loaded.worshipByDate));
+    assert.equal(fresh().sanitizeConfig({ ...framed, backgroundFile: 'bg_987.png' }).photoFrame, null);
+    assert.deepEqual(plain(fresh().sanitizeConfig({ ...framed, photoFrame: { file, x: -3, y: 2, whole: 'false' } }).photoFrame),
+      { file, x: 0, y: 1, whole: false });
   } finally { await fsp.rm(dir,{recursive:true,force:true}); }
 });
 
