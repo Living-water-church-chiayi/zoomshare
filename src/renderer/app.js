@@ -313,6 +313,23 @@ function photoBorderInsets(image) {
   return [top, right, bottom, left].map(n => `calc(-${n} * ${px})`).join(' ');
 }
 
+// Explain the visible crop only in Settings. Use the actual projection size
+// and cover positioning, without assuming what is in the photograph.
+let photoDimensions;
+function updatePhotoPreview() {
+  if (!photoDimensions) return;
+  const { width, height } = photoDimensions;
+  const canvas = $('canvas');
+  const layer = $('bgImage').getBoundingClientRect();
+  if (!layer.width || !layer.height) return;
+  const scale = Math.max(layer.width / width, layer.height / height);
+  const side = Math.round((width - canvas.clientWidth / scale) / 2);
+  const bottom = Math.round(height - (canvas.clientHeight - layer.top) / scale);
+  $('photoPreview').style.aspectRatio = `${canvas.clientWidth} / ${canvas.clientHeight}`;
+  const crop = [side > 0 && `左右各約 ${side} px`, bottom > 0 && `下方約 ${bottom} px`].filter(Boolean);
+  $('photoStatus').textContent = crop.length ? `滿版會裁去${crop.join('、')}，請確認邊緣文字。` : '照片可完整滿版顯示';
+}
+
 function setBackground(url) {
   const hasBackground = !!url;
   const image = hasBackground ? `url("${url}")` : 'none';
@@ -320,12 +337,17 @@ function setBackground(url) {
   const layer = $('bgImage');
   layer.style.backgroundImage = image;
   layer.style.inset = '';
+  photoDimensions = null;
+  $('photoPreview').style.aspectRatio = '';
   if (hasBackground) {
     const source = new Image();
     const current = layer.style.backgroundImage;
     source.src = url;
     source.decode().then(() => {
-      if (layer.style.backgroundImage === current) layer.style.inset = photoBorderInsets(source);
+      if (layer.style.backgroundImage !== current) return;
+      layer.style.inset = photoBorderInsets(source);
+      photoDimensions = { width: source.naturalWidth, height: source.naturalHeight };
+      updatePhotoPreview();
     }).catch(() => { /* Native cover remains available for unreadable edge pixels. */ });
   }
   $('photoPreview').style.backgroundImage = hasBackground ? image : '';
@@ -865,7 +887,7 @@ function fillSettings() {
 function fillSongFields() {
   const song = editorSong();
   $('inWorshipUrl').value = song.worshipUrl || '';
-  const title = sameWorshipUrl(song.worshipTitleUrl, song.worshipUrl) ? meaningfulWorshipTitle(song.worshipTitle) : '';
+  const title = !song.worshipUrl || sameWorshipUrl(song.worshipTitleUrl, song.worshipUrl) ? meaningfulWorshipTitle(song.worshipTitle) : '';
   $('inWorshipTitle').value = title;
   if (title) $('inWorshipTitle').dataset.url = song.worshipTitleUrl;
   else delete $('inWorshipTitle').dataset.url;
@@ -903,7 +925,7 @@ function collectSongSettings() {
     : !fadeInValid || !fadeOutValid ? '淡入或淡出未儲存，請填 0–10 秒，最多一位小數' : '';
   const hint = $('settingsSaveHint');
   hint.classList.toggle('has-error', !!error);
-  const message = error || '設定自動存到本機，選曲需另確認';
+  const message = error || '自動儲存至本機';
   if (hint.textContent !== message) hint.textContent = message;
 
   updateRangeTracks();
@@ -1767,6 +1789,67 @@ function buildMaterialPages(data) {
   return pages.map((page, i) => ({ ...page, readers, progress: (i + 1) + ' / ' + pages.length }));
 }
 
+// Project long daily readings at the same size as short ones. Keep the original
+// paragraph numbers, including when a handoff falls inside a single paragraph.
+function paginateDevotional(source) {
+  const pages = [];
+  const stops = source.stops || [];
+  const newPage = () => ({ ...source, verse: pages.length ? '' : source.verse,
+    paragraphs: [], numbers: [], stops: [], progress: '1 / 1', readerMarkers: [] });
+  let page = newPage();
+  const finish = () => { pages.push(page); page = newPage(); };
+  const fits = text => {
+    renderFlowPageContent({ ...page, paragraphs: [...page.paragraphs, text] });
+    return !flowContentOverflows();
+  };
+  for (const [i, paragraph] of source.paragraphs.entries()) {
+    const number = i + 1;
+    const cues = stops.filter(stop => stop.paragraph === number);
+    if (page.paragraphs.length && !fits(paragraph)) finish();
+    let offset = 0;
+    while (offset < paragraph.length) {
+      const rest = paragraph.slice(offset);
+      let length = rest.length;
+      if (!fits(rest)) {
+        if (!fits(Array.from(rest)[0])) {
+          // A very long verse may need its own page before the body.
+          if (page.verse?.text && !page.paragraphs.length && fits('')) { finish(); continue; }
+          return [source];
+        }
+        const prefix = largestFittingVersePrefix({}, rest, false, verses => fits(verses[0].text));
+        const cut = Math.max(...['。', '！', '？', '；', '，'].map(c => prefix.lastIndexOf(c))) + 1;
+        length = cut > prefix.length * .6 ? cut : prefix.length;
+        const cue = cues.find(stop => stop.start < offset + length && stop.end > offset + length);
+        if (cue && cue.start > offset) length = cue.start - offset;
+      }
+      if (offset) page.continued = true;
+      page.paragraphs.push(rest.slice(0, length));
+      page.numbers.push(number);
+      for (const cue of cues) {
+        if (cue.end <= offset || cue.end > offset + length) continue;
+        page.stops.push({ ...cue, paragraph: page.paragraphs.length,
+          start: Math.max(0, cue.start - offset), end: cue.end - offset });
+      }
+      offset += length;
+      if (offset < paragraph.length) finish();
+    }
+  }
+  if (page.paragraphs.length) finish();
+  let readerIndex = 1;
+  pages.forEach((part, i) => {
+    part.progress = `${i + 1} / ${pages.length}`;
+    if (!source.hasHandoffs) return;
+    part.readerMarkers.push({ readerIndex });
+    for (const cue of part.stops) {
+      readerIndex = cue.nextSlot + 1;
+      if (cue.paragraph < part.paragraphs.length || part.paragraphs.at(-1).slice(cue.end).trim()) {
+        part.readerMarkers.push({ readerIndex });
+      }
+    }
+  });
+  return pages;
+}
+
 function createUtmostPageElement(page) {
   // Change only the visible cues. Keep the original pagination and offsets so
   // assigning, splitting and undoing during a reading never moves the text to another page.
@@ -1791,7 +1874,7 @@ function createUtmostPageElement(page) {
   kicker.className = 'utmost-kicker';
   const book = plainBookTitle(page.label) || '竭誠獻上';
   kicker.textContent = [`《${book}》`, page.unit || page.date].filter(Boolean).join(' · ');
-  if (page.section) {
+  if (page.section || page.progress) {
     const progress = document.createElement('span');
     progress.className = 'material-progress';
     progress.textContent = page.progress || '';
@@ -1851,6 +1934,7 @@ function createUtmostPageElement(page) {
   (page.paragraphs || []).forEach((paragraph, index) => {
     const p = document.createElement('p');
     p.className = 'utmost-paragraph';
+    if (page.continued && !index) p.classList.add('is-continuation');
     if (index === page.prayerAt) body.appendChild(sectionHeading('禱告'));
     if (page.numbers) p.dataset.number = page.numbers[index];
     const format = page.formats?.[index];
@@ -2515,10 +2599,25 @@ async function showUtmostFlow(navigationToken, options) {
       if (/[a-z]/i.test(data.body || '')) fonts.push(document.fonts.load('700 16px "Manual-Latin"', 'A'));
       await Promise.allSettled(fonts);
     }
+    if (data.ok && !data.entries && document.fonts) {
+      await Promise.allSettled(['SHSans-Bold', 'SHSans-Heavy'].map(font => document.fonts.load(`18px "${font}"`, '竭誠')));
+      if (navigationToken !== flowNavigationToken) return false;
+    }
     if (data.entries && !await waitForFlowLayout(navigationToken)) return false;
     $('flowScreen').dataset.material = data.label || '竭誠獻上';
     let pages;
-    try { pages = buildMaterialPages(data); }
+    try {
+      pages = buildMaterialPages(data);
+      if (data.ok && !data.entries) {
+        // Measure before notifying the host, so it never briefly shows the final
+        // page controls or the wrong reader during a refresh.
+        setFlowVisible(true);
+        if ($('flowContent').clientHeight) {
+          renderFlowPageContent(pages[0]);
+          if (flowContentOverflows()) pages = paginateDevotional(pages[0]);
+        }
+      }
+    }
     catch (error) {
       pages = [createUtmostPage({ label: data.label, title: '無法排版', body: error.message })];
     }
@@ -2527,7 +2626,7 @@ async function showUtmostFlow(navigationToken, options) {
     displayedReading = { key: readingKey('utmost'), content: readingContent(data) };
     const pageRenderToken = flowPageRenderToken;
     if (!await waitForFlowLayout(navigationToken) || pageRenderToken !== flowPageRenderToken) return false;
-    if (data.entries) return true;
+    if (data.entries || pages.length > 1) return true;
     return await fitCurrentFlowPageToScreen(UTMOST_MIN_REGULAR_SCALE, navigationToken, pageRenderToken);
   } finally {
     if (navigationToken === flowNavigationToken) flowLoading = false;
@@ -4068,6 +4167,8 @@ function selectSettingsTab(name, focus = false) {
       $(tab.getAttribute('aria-controls')).hidden = !selected;
     }
     body.scrollTop = settingsTabScroll.get(name) || 0;
+  } else if (!focus) {
+    body.scrollTop = 0;
   }
   $('dailyLink').hidden = name !== 'media';
   if (focus) next.focus();
@@ -4115,9 +4216,9 @@ function openSettings(tab) {
   updateRangeTracks();
   $('settingsSaveHint').classList.remove('has-error');
   $('settingsSaveHint').textContent = $('retrySave').hidden ? '自動儲存至本機' : '儲存失敗';
-  if (typeof tab === 'string') selectSettingsTab(tab);
   refreshYtDlpStatus();
   $('settingsPanel').classList.remove('hidden');
+  if (typeof tab === 'string') selectSettingsTab(tab);
   $('settingsBackdrop').classList.remove('hidden');
   $('toolbar').classList.add('show');
   for (const id of ['canvas', 'toolbar']) $(id).inert = true;
@@ -4354,6 +4455,7 @@ async function init() {
   // 滑鼠、滾輪與 Escape 鍵導覽。
   window.addEventListener('mousemove', handleToolbarPointerMove);
   window.addEventListener('resize', updateFlowDisplayScale);
+  window.addEventListener('resize', updatePhotoPreview);
   window.addEventListener('wheel', handleFlowWheelNavigation, { passive: false });
   window.addEventListener('keydown', handleFlowArrowNavigation);
   window.addEventListener('keydown', handleEscapeNavigation);

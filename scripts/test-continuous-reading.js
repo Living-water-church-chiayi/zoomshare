@@ -131,9 +131,14 @@ async function run() {
   await reopen();
   const part = i => host.click(`#utmostAssignments .assignment-card:nth-child(${i})`);
   const pick = i => host.click(`#utmostEligibleList [data-member-id=u${i}]`);
-  const next = () => host.js(`document.querySelector('.reading-handoff')?.textContent || ''`);
+  async function checkNames(index, expected) {
+    assert.ok(await host.js(`!$('stageNext') && !document.querySelector('.reading-handoff,[aria-description="接續朗讀"]') &&
+      !/→/.test($('consoleView').textContent) && [...document.querySelectorAll('.reading-pick')].every(button =>
+        !['::before','::after'].some(part => getComputedStyle(button,part).content.includes('→')))`));
+    if (expected) assert.equal(await host.js(`$(projection.step+'Assignments').children[${index}].querySelector('.reading-pick').textContent`), expected);
+  }
   async function checkContinuation() {
-    assert.equal(await next(), '');
+    await checkNames();
     assert.equal(await host.js(`document.querySelector('.reading-continues')?.getAttribute('aria-description')`), '下一頁續讀');
   }
   async function checkPicker() {
@@ -152,7 +157,7 @@ async function run() {
     await host.js(`$('hostSize').value='${scale}'; updateHostDisplayScale(); window.scrollTo(0,0)`);
     await wait(150);
     assert.ok(await host.js(`document.body.scrollWidth <= innerWidth`));
-    assert.ok(await host.js(`!$('stageChoices') && !$('stageNext').textContent`));
+    assert.ok(await host.js(`!$('stageChoices') && !$('stageNext')`));
     await checkPicker();
     await host.capture(name);
   }
@@ -186,18 +191,18 @@ async function run() {
   await project();
   await showArticle('utmost-xl');
   assert.ok(await host.js(`$('utmostEligibleList').firstElementChild.getBoundingClientRect().bottom < innerHeight`));
-  assert.equal(await next(), '');
+  await checkNames(2, '王小明');
   await part(2); await pick(1); await stats(['u0','u1','u0']);
   await part(1);
-  assert.equal(await next(), '林平安');
+  await checkNames(1, '林平安');
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 2);
   await showArticle('split',400,840,'1'); await screen.capture('split-screen');
   await part(2);
-  assert.equal(await next(), '王小明');
+  await checkNames(2, '王小明');
   await host.capture('return');
   await host.click('#undoPick'); await stats(aaa);
   await checkPicker();
-  assert.equal(await next(), '');
+  await checkNames(1, '王小明');
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 0);
   assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`), paragraphs);
   await host.capture('undo'); await screen.capture('undo-screen');
@@ -220,7 +225,7 @@ async function run() {
   host.wc.sendInputEvent({type:'keyDown', keyCode:'Right'});
   host.wc.sendInputEvent({type:'keyUp', keyCode:'Right'});
   await host.until(`projection.page === 2`);
-  assert.equal(await next(), '林平安');
+  await checkNames(2, '林平安');
   assert.deepEqual(await labels(), ['第 2 段（續）','第 3 段']);
   assert.deepEqual(await screen.js('flowPages.flatMap(p=>p.paragraphs)'), paragraphs);
   assert.equal(await screen.js('flowContentOverflows()'), false);
@@ -278,6 +283,34 @@ async function run() {
   assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`),four);
   await screen.capture('utmost-group-screen');
   console.log('PASS two original paragraphs within a single pre-planned reading range');
+  screen.win.destroy(); screen = null; stage = null;
+  await manager.saveAssignments({date,scripture:[],utmost:[]});
+  material = {...material, body: paragraphs[1].repeat(55)};
+  await reopen();
+  await part(1); await pick(0); await part(2); await pick(1);
+  await project();
+  assert.ok(stage.pages > 2);
+  assert.deepEqual(await screen.js(`flowPages.map(p=>p.paragraphs.join('')).join('')`), material.body);
+  await checkContinuation();
+  let handoffs = 0;
+  for (let i = 1; i <= stage.pages; i++) {
+    if (i > 1) {
+      host.wc.sendInputEvent({type:'keyDown',keyCode:'Right'});
+      host.wc.sendInputEvent({type:'keyUp',keyCode:'Right'});
+      await host.until(`projection.page === ${i}`);
+    }
+    assert.ok(await screen.js(`!flowContentOverflows() && getComputedStyle(document.querySelector('.utmost-sheet')).transform === 'none'
+      && parseFloat(getComputedStyle(document.querySelector('.utmost-paragraph')).fontSize) >= 16`));
+    assert.deepEqual(stage.paragraphs, [1]);
+    assert.equal(await host.js(`document.querySelector('.reading-card[aria-current=step]').dataset.index`), String(handoffs));
+    if (await screen.js(`!!document.querySelector('.utmost-stop')`)) {
+      await checkNames(1, '林平安');
+      await screen.capture('long-handoff');
+      handoffs++;
+    } else if (i < stage.pages) await checkContinuation();
+  }
+  assert.equal(handoffs, 1);
+  console.log('PASS devotional spans',stage.pages,'pages at full size with one handoff inside a paragraph');
   const distinct = [...paragraphs, '願我們帶著這份平安走進人群，在需要的地方付出時間與關心。願每個人都能感受到從神而來的盼望和力量。'];
   for (const manual of [false, true]) {
     screen.win.destroy(); screen = null; stage = null;
@@ -320,20 +353,19 @@ async function run() {
     await rows('assigned-xl',400,'1.24');
     await project();
     await part(1);
-    assert.equal(await next(),'林平安');
-    assert.equal(await host.js(`document.querySelector('.reading-handoff').getAttribute('aria-description')`),'接續朗讀');
-    assert.match(await host.js(`getComputedStyle(document.querySelector('.reading-handoff'),'::before').content`),/→/);
+    await checkNames(2, '林平安');
+    assert.equal(await host.js(`$('utmostAssignments').children[0].getAttribute('aria-current')`), 'step');
     await rows('live',400,'1');
     await rows('live-xl',400,'1.24');
     await rows('narrow',320,'1');
     await rows('narrow-xl',320,'1.24');
     await host.click('#utmostAssignments .assignment-card:nth-child(3) .clear-assignment');
     await stats(['u0','u0','','u2']);
-    assert.equal(await next(),'');
+    await checkNames(2, '請選同工');
     await host.click('#undoPick');
     await stats(['u0','u0','u1','u2']);
-    assert.equal(await next(),'林平安');
-    console.log('PASS',key,'four horizontal rows at standard/XL, 320/400, focus, handoff, clear and undo');
+    await checkNames(2, '林平安');
+    console.log('PASS',key,'four horizontal rows at standard/XL, 320/400, focus, plain names, clear and undo');
   }
   screen.win.destroy(); screen = null;
   stage = {date,step:'cover',preparationTime:cfg.preparationTime,stale:[],warnings:[],material:material.label,
@@ -349,7 +381,7 @@ async function run() {
   host.wc.send('stage:state',{...stage,step:'scripture',readers:[1,2],nextReader:3,page:1,pages:2,locked:date});
   await host.until(`!$('scriptureGroup').hidden && projection.page === 1`);
   await host.click('#scriptureAssignments .reading-pick');
-  assert.equal(await next(),'林平安');
+  await checkNames(1, '林平安');
   for (const width of [400,320]) for (const size of ['1','1.24']) {
     await host.size(width, width===320 ? 700 : 820);
     await host.js(`$('hostSize').value='${size}'; updateHostDisplayScale(); window.scrollTo(0,0)`);
@@ -363,12 +395,13 @@ async function run() {
     await host.capture(`scripture-${width}-${size==='1'?'regular':'xl'}`);
   }
   await host.click('#scriptureAssignments .reading-card:nth-child(2) .reading-pick');
-  assert.equal(await next(),'陳信義');
+  await checkNames(2, '陳信義');
+  assert.equal(await host.js(`$('scriptureAssignments').children[1].getAttribute('aria-current')`), 'step');
   await host.click('#scriptureEligibleList [data-member-id=u3]');
   assert.deepEqual(await host.js('assignmentPayload().scripture'),['u0','u3','u2']);
   await host.click('#undoPick');
   assert.deepEqual(await host.js('assignmentPayload().scripture'),['u0','u1','u2']);
-  console.log('PASS scripture horizontal rows, cross-chapter handoff, replacement and undo');
+  console.log('PASS scripture horizontal rows, cross-chapter plain names, replacement and undo');
   assert.deepEqual(errors, []);
   const trial = new PresenceManager({localTrial:true});
   await trial.saveAssignments({date, scripture:[], utmost:aaa});

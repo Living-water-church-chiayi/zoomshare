@@ -21,6 +21,9 @@ async function run() {
     worshipUrl: 'https://youtu.be/aaaaaaaaaaa'
   };
   let stage, history = {};
+  const calendar = require('../src/devotional-date');
+  calendar.configure(cfg.preparationTime);
+  cfg.worshipByDate = { [calendar.dateKey()]: { ...cfg } };
   let fail = false;
   let finishDownload, downloads = 0, installs = 0, peer;
   const updates = require('../src/app-updates').createAppUpdates({
@@ -301,14 +304,26 @@ async function run() {
   const shownDays = () => js("Array.from($('songWeek').children, button => button.dataset.date)");
   const clickDay = index => js(`$('songWeek').children[${index}].click()`);
   assert.deepEqual(await shownDays(), [tue[0],wed[0],'2026-12-31','2027-01-01']);
+  assert.deepEqual(await js(`[...$('songWeek').children].map(b=>b.lastChild.textContent)`),Array(4).fill('尚未選曲'));
+  assert.equal(await js(`$('songDefault')`),null);
+  assert.deepEqual(await js(`currentWorshipAnnouncement()`),{title:'',url:''});
+  assert.equal(await js(`editorSong().worshipUrl`),'');
+  assert.equal(await js(`$('tryIn').disabled && $('tryOut').disabled`),true);
+  assert.equal(await js(`$('videoStatus').textContent`),'尚未選曲');
   await clickDay(1);
+  assert.equal(await js(`$('inWorshipUrl').value`),'');
   await clickDay(0);
+  await changeSong('fffffffffff');
+  await until("editorSong().worshipUrl.endsWith('fffffffffff')");
   await setSong(...tue.slice(1));
   assert.equal(await js("$('songWeek').firstChild.getAttribute('aria-pressed')"),'true');
   assert.equal(await js("$('songWeek').firstChild.lastChild.textContent"), tue[1]);
   assert.equal(cfg.worshipByDate[wed[0]], undefined);
   await example('tue');
   await pick(wed[0]);
+  assert.equal(await js(`$('inWorshipUrl').value`),'');
+  await changeSong('ggggggggggg');
+  await until("editorSong().worshipUrl.endsWith('ggggggggggg')");
   await setSong(...wed.slice(1));
   await example('wed');
   assert.deepEqual(await view(),wed);
@@ -325,12 +340,16 @@ async function run() {
   assert.deepEqual(await view(),tue);
   await clickDay(1);
   assert.deepEqual(await view(),wed);
+  assert.equal(await js(`$('inWorshipUrl').value`),'https://youtu.be/ggggggggggg');
+  assert.equal(await js(`currentWorshipAnnouncement().url`),'https://youtu.be/fffffffffff');
   assert.match(await js("$('currentMeeting').textContent"), /12\/29/);
   await js("$('dailyLink').click()");
   assert.equal(await js("$('settingsDaily').hidden"), false);
   await js("$('settingsTabMedia').click()");
   assert.deepEqual(await view(),wed);
   await pick('2027-01-05');
+  assert.equal(await js(`$('inWorshipUrl').value`),'');
+  assert.doesNotMatch(await js(`$('songWeek').textContent`),/單日|預設/);
   assert.deepEqual(await shownDays(), ['2027-01-05','2027-01-06','2027-01-07','2027-01-08']);
   await pick(wed[0]);
   await example('restart');

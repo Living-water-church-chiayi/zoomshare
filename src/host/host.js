@@ -535,7 +535,7 @@ function renderState(state) {
   renderEligibleList('utmost', derived);
   renderAllOnline(derived);
   renderRoster(roster);
-  renderConsole(derived);
+  renderConsole();
   if (removedExcluded) {
     showNotice('今日分享者已從閱讀安排移除。');
     saveAssignments();
@@ -600,6 +600,7 @@ function chooseCandidate(event) {
     activeSlots[kind] = existingIndex;
     renderState(currentState);
     $('pickHint').textContent = '已選取這位同工原本的分段，不會重複安排。';
+    revealAssignment(kind, existingIndex);
     return;
   }
   const range = kind === 'utmost' && pendingRange();
@@ -623,8 +624,20 @@ function chooseCandidate(event) {
   const first = values.findIndex((value, i) => !value && segments[i]?.active !== false);
   activeSlots[kind] = next >= 0 ? next : first >= 0 ? first : last;
   renderState(currentState);
+  revealAssignment(kind, range ? range.index : index);
   if (removedFromUtmost) showNotice('已改為讀經文，並移除原本的朗讀安排。');
   saveAssignments();
+}
+
+function revealAssignment(kind, index) {
+  const card = $(kind + 'Assignments')?.querySelector?.(`[data-index="${index}"]`);
+  if (!card) return;
+  const top = document.querySelector('.host-clock-bar').getBoundingClientRect().bottom;
+  if (card.getBoundingClientRect().top < top) {
+    const tools = $('undoPick').parentElement;
+    const start = card.getBoundingClientRect().bottom - tools.getBoundingClientRect().top < innerHeight - top - 60 ? tools : card;
+    start.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 }
 
 function activateAssignment(event) {

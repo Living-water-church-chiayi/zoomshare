@@ -110,6 +110,7 @@ function setupConsole() {
   // Account for live cues and updates when tabbing through a short window.
   new ResizeObserver(([entry]) => {
     document.documentElement.style.scrollPaddingTop = `${entry.target.offsetHeight + 8}px`;
+    document.documentElement.style.setProperty('--clock-height', `${entry.target.offsetHeight}px`);
   }).observe(document.querySelector('.host-clock-bar'));
   setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
   setupDisplayOption('hostSize', updateHostDisplayScale);
@@ -200,18 +201,17 @@ function renderPreparation(stage) {
 }
 
 function slotOnPage(stage, index) {
-  if (stage.step === 'scripture') return stage.readers.includes(index + 1);
+  if (stage.step === 'scripture' || stage.readers?.length) return stage.readers.includes(index + 1);
   const part = currentUtmostSegments[index];
   return part.active && (!stage.paragraphs.length || stage.paragraphs.some(n => n >= part.startParagraph && n <= part.endParagraph));
 }
 
-function renderConsole(derived) {
+function renderConsole() {
   const stage = projection?.date === taipeiDateKey() ? projection : null;
   renderPreparation(stage);
   const rest = !!stage?.rest;
   for (const group of document.querySelectorAll('.service-group, .host-actions')) group.classList.toggle('hidden', rest);
   $('undoPick').disabled = !previousPick;
-  const name = (kind, i) => derived.membersById.get(selected[kind][i])?.name || '待安排';
   const runs = readingRuns(currentUtmostSegments, readingJoins(selected.utmost));
   if (joinSelection) {
     const range = pendingRange();
@@ -233,7 +233,8 @@ function renderConsole(derived) {
   const segments = kind === 'scripture' ? currentScriptureSegments : runs;
   const slots = segments.map((segment, i) => {
     if (segment.active === false) return -1;
-    if (kind === 'scripture') return stage.readers.includes(i + 1) ? i : -1;
+    if (kind === 'scripture') return slotOnPage(stage, i) ? i : -1;
+    if (stage.readers?.length) return stage.readers.some(n => n > segment.index && n <= segment.last + 1) ? i : -1;
     if (stage.paragraphs.length && !stage.paragraphs.some(n => n >= segment.startParagraph && n <= segment.endParagraph)) return -1;
     return i;
   }).filter(i => i >= 0);
@@ -246,28 +247,11 @@ function renderConsole(derived) {
   lastPage = page;
   $('stagePage').textContent = (kind === 'scripture' ? '經文 · ' : '投影中 · ') + '第 ' + stage.page + ' / ' + stage.pages + ' 頁';
   const current = segments[currentIndex];
-  const next = segments.findIndex((segment, i) => i > currentIndex && segment.active !== false);
-  const continues = current && stage.page < stage.pages && (kind === 'scripture'
-    ? stage.nextReader === readingSlot + 1
+  const continues = current && stage.page < stage.pages && (stage.nextReader
+    ? stage.nextReader > readingSlot && stage.nextReader <= (current.last ?? readingSlot) + 1
     : stage.nextParagraph >= current.startParagraph && stage.nextParagraph <= current.endParagraph);
-  const nextKind = next >= 0 ? kind : kind === 'scripture' ? 'utmost' : null;
-  const nextSlot = next >= 0 ? slotOf(next) : 0;
-  const nextId = nextKind && selected[nextKind][nextSlot];
-  const handoff = current && !continues && selected[kind][readingSlot] && nextId && nextId !== selected[kind][readingSlot];
-  const notice = $('stageNext');
-  notice.textContent = '';
-  notice.removeAttribute('aria-label');
-  // Mark the existing name rather than repeating it in a separate line.
-  const cards = $(kind + 'Assignments');
-  const nextButton = nextKind === kind && cards.querySelector(`[data-index="${nextSlot}"] .reading-pick`);
-  if (handoff && nextButton) {
-    nextButton.classList.add('reading-handoff');
-    nextButton.setAttribute('aria-description', '接續朗讀');
-  } else if (handoff) {
-    notice.textContent = '→ ' + name(nextKind, nextSlot);
-    notice.setAttribute('aria-label', `接續朗讀，${name(nextKind, nextSlot)}`);
-  }
   if (current) {
+    const cards = $(kind + 'Assignments');
     const activeCards = [...cards.children].filter(card => {
       const i = Number(card.dataset.index);
       return i >= readingSlot && i <= (current.last ?? readingSlot) && slotOnPage(stage, i);

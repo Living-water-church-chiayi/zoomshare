@@ -17,7 +17,7 @@ let songDraft;
 let activeMediaReady = '';
 
 function songForDay(day = appDateKey()) {
-  return cfg.worshipByDate?.[day] || cfg;
+  return cfg.worshipByDate?.[day] || {};
 }
 
 function editorSong() {
@@ -41,7 +41,7 @@ function renderSongWeek() {
     const choice = strip.children[i] || document.createElement('button');
     if (!choice.parentNode) {
       choice.type = 'button';
-      choice.append(document.createElement('span'), document.createElement('strong'), document.createElement('small'), document.createElement('span'));
+      choice.append(document.createElement('span'), document.createElement('span'), document.createElement('strong'));
       choice.onclick = () => selectSongDay(choice.dataset.date);
       strip.appendChild(choice);
     }
@@ -50,20 +50,19 @@ function renderSongWeek() {
     choice.setAttribute('aria-pressed', String(songDay === key));
     choice.children[0].textContent = '週' + '二三四五'[i];
     choice.children[1].textContent = `${date.getUTCMonth()+1}/${date.getUTCDate()}`;
-    const plan = cfg.worshipByDate[key];
-    choice.children[2].textContent = choice.disabled ? '未開放' : plan ? (plan.worshipUrl ? '單日' : '未選曲') : '預設';
-    choice.children[3].textContent = choice.disabled ? '' : songForDay(key).worshipTitle || '尚未指定歌名';
-    choice.title = songForDay(key).worshipTitle || key;
+    const plan = songForDay(key);
+    const title = plan.worshipTitle || (plan.worshipUrl ? '未填歌名' : '尚未選曲');
+    choice.classList.toggle('unplanned', !plan.worshipTitle && !plan.worshipUrl);
+    choice.lastElementChild.textContent = choice.disabled ? '未開放' : title;
+    choice.title = `${key} · ${choice.lastElementChild.textContent}`;
   }
 }
 
 function showSongScope() {
   const other = songDay !== activeSongDay;
-  const arranged = !!cfg.worshipByDate[songDay];
   renderSongWeek();
   $('songToday').hidden = !other;
-  $('songDefault').hidden = !arranged;
-  $('songDayHint').textContent = '變更只套用到 ' + songDay.slice(5).replace('-', '/') + (other ? '，不影響本次聚會。' : ' 的敬拜影片。');
+  $('songDayHint').textContent = songDay.slice(5).replace('-', '/') + ' 選曲';
   $('songConfirm').hidden = other;
   $('songs').dispatchEvent(new Event('check-selection'));
 }
@@ -110,11 +109,6 @@ function setupSongDays() {
   $('songDay').onchange = event => selectSongDay(event.target.value);
   $('songToday').onclick = () => selectSongDay(activeSongDay);
   $('dailyLink').onclick = () => selectSettingsTab('daily', true);
-  $('songDefault').onclick = () => {
-    delete cfg.worshipByDate[songDay];
-    selectSongDay(songDay);
-    saveSettings();
-  };
   syncSongDay();
 }
 
@@ -375,19 +369,20 @@ function setupSongHistory() {
       function row(label, song) {
         const line = document.createElement('div');
         const text = document.createElement('span');
-        text.textContent = label + '　' + (song?.title || '尚無紀錄');
+        const title = song ? (song.title || `youtu.be/${song.id}`) : '尚無紀錄';
+        text.textContent = label + '　' + title;
         line.append(text);
         if (song) {
           const use = document.createElement('button');
           use.textContent = '套用';
           use.type = 'button';
-          use.setAttribute('aria-label', '套用 ' + song.title);
+          use.setAttribute('aria-label', '套用 ' + title);
           use.onclick = () => {
             const url = 'https://youtu.be/' + song.id;
             const field = $('inWorshipUrl');
             field.value = url;
             field.dispatchEvent(new Event('input'));
-            $('inWorshipTitle').value = song.title;
+            $('inWorshipTitle').value = song.title || '';
             $('inWorshipTitle').dataset.url = url;
             field.dispatchEvent(new Event('change'));
             status.textContent = '已套用到 ' + songDay + '，未更改本週紀錄。';
@@ -395,6 +390,11 @@ function setupSongHistory() {
           line.append(use);
         }
         list.append(line);
+      }
+      // Retain access to an undated song from older versions, by choice only.
+      const legacyId = youtubeVideoId(cfg.worshipUrl);
+      if (legacyId && legacyId !== data.current?.id && legacyId !== data.previous?.id) {
+        row('之前使用', { id: legacyId, title: cfg.worshipTitle });
       }
       row('本週', data.current);
       row('上週', data.previous);
@@ -411,7 +411,7 @@ function setupSongHistory() {
         list.append(heading);
         for (const item of older) row(item.date, item);
       }
-      confirm.textContent = data.current ? '更新本週敬拜' : '選為本週敬拜';
+      confirm.textContent = data.current ? '更新本週紀錄' : '記入本週紀錄';
       status.textContent = input ? '本週選曲已儲存' : '最近 104 筆按影片統計，每週只計一次。試聽和套用不計入。';
       confirm.disabled = false;
     } catch (error) {

@@ -380,7 +380,8 @@ async function run() {
     result.push($('scriptureEligibleList').children.length);
     $('scriptureEligibleList').querySelector('[data-member-id=utmost]').click();
     const list = $('scriptureAssignments');
-    result.push(list.querySelector('.reading-handoff')?.textContent);
+    result.push(list.children[1].querySelector('.reading-pick').textContent);
+    result.push(!list.querySelector('.reading-handoff') && !$('stageNext'));
     list.children[1].click();
     result.push(list.children[1].getAttribute('aria-current'));
     result.push(list.children[1].querySelector('.reading-pick').getAttribute('aria-pressed'));
@@ -398,7 +399,7 @@ async function run() {
     $('hostSize').dispatchEvent(new Event('change'));
     return result;
   })()`);
-  assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', 'step', 'true', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', true, 'step', 'true', ['utmost','reader'], ['reader','utmost'], true]);
   assert.doesNotMatch(await evaluate(`$('consoleView').textContent + Array.from(document.querySelectorAll('[title],[aria-label]'),
     el => el.title + el.getAttribute('aria-label')).join(' ')`), /(?:第\s*)?[一二三四0-9]\s*位|下一位/);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });

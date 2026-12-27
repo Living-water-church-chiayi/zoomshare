@@ -143,22 +143,18 @@
         <fieldset aria-label="敬拜影片">
           <div class="song-preparation">
             <div class="day-controls">
-              <label for="songDay">詩歌預備日期</label>
+              <label for="songDay">每日歌單</label>
               <button type="button" id="songToday" hidden>回到本次</button>
               <select id="songDay" aria-describedby="songDayHint"></select>
             </div>
             <div class="day-strip" id="songWeek" role="group" aria-label="聚會日"></div>
-            <div class="day-description">
-            <p id="songDayHint" class="field-note" role="status"></p>
-            <button type="button" id="songDefault" hidden>恢復預設曲目</button>
-            </div>
           </div>
           <div class="song-editor">
           <div class="song-details">
-          <p class="settings-group-label">敬拜影片</p>
-          <label class="worship-song-label">歌名 <span class="optional-label">貼上連結後自動辨識</span>
-            <input type="text" id="inWorshipTitle" maxlength="128" placeholder="可自行輸入歌名" />
-          </label>
+          <div class="song-heading">
+            <p class="settings-group-label" id="songDayHint" role="status"></p>
+            <div class="video-state"><span id="videoStatus" role="status">尚未選曲</span><button type="button" id="retryVideo" hidden>重試下載</button></div>
+          </div>
           <div id="worshipUrlRow">
             <label>影片連結
               <div class="url-row">
@@ -167,11 +163,13 @@
               </div>
             </label>
           </div>
-          <div class="video-state"><span id="videoStatus" role="status">尚未選曲</span><button type="button" id="retryVideo" hidden>重試下載</button></div>
-          <div class="week-choice"><span id="weeklySummary" role="status"></span><button type="button" id="songConfirm" disabled>選為本週敬拜</button></div>
+          <label class="worship-song-label">歌名
+            <input type="text" id="inWorshipTitle" maxlength="128" placeholder="貼上連結後自動填入，也可自行輸入" />
+          </label>
           <details class="settings-disclosure" id="songs">
-            <summary>本週紀錄與常用歌曲</summary>
+            <summary>常用歌曲與本週紀錄</summary>
             <div class="settings-disclosure-body">
+              <div class="week-choice"><span id="weeklySummary" role="status"></span><button type="button" id="songConfirm" disabled>記入本週紀錄</button></div>
               <div class="field-note" id="songScope"></div>
               <p class="field-note" id="songStatus" role="status"></p>
               <div class="short-actions"><button type="button" id="songRefresh">重新整理</button></div>
