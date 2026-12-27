@@ -386,6 +386,15 @@ test('saves vacant reader slots at their original positions and clears all-empty
   assert.deepEqual((await presence.assignmentSummary('hostA', date)).currentAssignment, { scripture, utmost });
   assert.deepEqual(Object.keys(stats.memberStats).sort(), ['reader-four', 'reader-last', 'reader-twenty-one', 'reader-two']);
   assert.equal(stats.memberStats['reader-two'].scriptureCount, 1);
+  for (const slots of [['A','A','A'], ['A','B','A'], ['A','A','A']]) {
+    const written = await save([], slots);
+    const restored = await presence.assignmentSummary('hostA', date);
+    assert.deepEqual(restored, written);
+    assert.deepEqual(restored.currentAssignment.utmost, slots);
+    assert.equal(restored.memberStats.A.utmostCount, 1);
+    assert.equal(restored.memberStats.A.totalCount, 1);
+    assert.equal(Object.keys(restored.memberStats).length, new Set(slots).size);
+  }
   const cleared = await save(['', ''], ['', '', '', '']);
   assert.deepEqual(cleared.currentAssignment, { scripture: [], utmost: [] });
   assert.deepEqual(values.get('assignmentHistory'), {});

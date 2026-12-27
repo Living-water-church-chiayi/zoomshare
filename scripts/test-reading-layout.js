@@ -236,6 +236,7 @@ function rendererHarnessSource() {
     ${extractConst(rendererSource, 'MAIN_TOOLBAR_SCALE_MIN')}
     ${extractConst(rendererSource, 'MAIN_TOOLBAR_SCALE_MAX')}
     let flowPages = [];
+    let readingPlan = null;
     let flowPageScales = [];
     let flowPageIndex = 0;
     let flowNavigationToken = 0;

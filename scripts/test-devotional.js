@@ -4,12 +4,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { chooseReading, createReader, dailyBread } = require('../src/devotional');
 const { manualReader } = require('../src/prayer-manual');
-const { utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments } = require('../src/assignment-shared');
+const { utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments, readingJoins, readingRuns } = require('../src/assignment-shared');
 
 const workbook = 'https://docs.google.com/spreadsheets/d/demo/edit?gid=0';
 const morning = new Date('2027-01-05T00:30:00Z');
 const header = ['日期','教材','篇次一','篇次二','啟用'];
 const fallback = ['預設','竭誠獻上','','','TRUE'];
+
+test('consecutive readers share a cue without merging empty slots, separated readings or half paragraphs', () => {
+  const text = '一起安靜。'.repeat(24) + '一起禱告。'.repeat(24) + '\n\n短句。';
+  const parts = utmostReadingSegments(text);
+  assert.equal(readingRuns(parts, readingJoins(['a','a']))[0].label, '第 1–2 段');
+  assert.equal(parts[0].label, '第 1 段上半');
+  const manual = manualParagraphSegments('甲\n\n乙\n\n丙\n\n丁');
+  const runs = ids => readingRuns(manual, readingJoins(ids)).map(r => r.label);
+  assert.deepEqual(runs(['a','a','a','b']), ['第 1–3 段','第 4 段']);
+  assert.deepEqual(runs(['a','b','a','a']), ['第 1 段','第 2 段','第 3–4 段']);
+  assert.deepEqual(runs(['a','','','a']), manual.map(r => r.label));
+});
 
 test('Utmost gives two readers an exact handoff inside a long first paragraph', () => {
   const first = '一起安靜。'.repeat(24) + '他說：「我們一起禱告。」';

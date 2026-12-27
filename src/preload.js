@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   sendStage: (stage) => ipcRenderer.send('stage:state', stage),
   onStageAction: (fn) => ipcRenderer.on('stage:action', (_event, action) => fn(action)),
+  onReadingJoins: (fn) => ipcRenderer.on('stage:reading-joins', (_event, plan) => fn(plan)),
   weeklySongs: (input) => ipcRenderer.invoke('songs:weekly', input),
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (cfg) => ipcRenderer.invoke('config:set', cfg),

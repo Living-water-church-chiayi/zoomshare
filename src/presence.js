@@ -604,7 +604,13 @@ class PresenceManager extends EventEmitter {
     });
     const data = await responseJsonLimited(response);
     if (!response.ok || !data.ok) throw new Error(data.error || `更新閱讀安排失敗（HTTP ${response.status}）`);
-    return validAssignmentStats(data.assignmentStats);
+    const stats = validAssignmentStats(data.assignmentStats);
+    // Older services silently discard a reader's second slot. Keep the local
+    // draft and surface the failed write rather than claiming it was saved.
+    if (currentAssignment.utmost.some((id, i) => id && stats.currentAssignment.utmost[i] !== id)) {
+      throw new Error('同步服務未完整保留段落，請確認服務版本再試');
+    }
+    return stats;
   }
 
   async fetchBootstrap(device, generation) {

@@ -286,6 +286,11 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .service-choice button:hover { background: var(--paper); }
 .service-choice button[aria-pressed=true] { color: #fff; background: var(--primary); }
 .host-tools.host-actions { font-size: var(--body); margin-block: 12px 6px; }
+#joinedReaders:not(:empty) { color: var(--primary); font-size: var(--body); font-weight: 700; margin-bottom: 7px; overflow-wrap: anywhere; }
+#joinPick[aria-pressed=true] { border-color: var(--primary); }
+@media (max-width: 360px) {
+  .host-tools button { padding-inline: 7px; }
+}
 #serviceProgress { margin-right: auto; font-size: max(18px, calc(22px * var(--host-display-scale))); }
 .service-group { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; }
 .service-group :is(h3, h3 small, .section-heading h2), .empty { font-size: var(--body); }

@@ -8,12 +8,12 @@
   const MAX_SCRIPTURE_VERSES = 500;
 
   function normalizeAssignment(assignment) {
-    function slots(items, limit) {
+    function slots(items, limit, unique) {
       if (!Array.isArray(items)) return [];
       const seen = new Set();
       const result = Array.from(items.slice(0, limit), (item) => {
         const id = String(item || '').trim();
-        if (!id || id.length > 100 || seen.has(id)) return '';
+        if (!id || id.length > 100 || (unique && seen.has(id))) return '';
         seen.add(id);
         return id;
       });
@@ -21,8 +21,9 @@
       return result;
     }
     return {
-      scripture: slots(assignment?.scripture, Math.ceil(MAX_SCRIPTURE_VERSES / 6)),
-      utmost: slots(assignment?.utmost, 4)
+      scripture: slots(assignment?.scripture, Math.ceil(MAX_SCRIPTURE_VERSES / 6), true),
+      // Preserve every slot, even after a different reader takes the middle one.
+      utmost: slots(assignment?.utmost, 4, false)
     };
   }
 
@@ -210,7 +211,7 @@
         .replace(/^.*[。！？；，,;](?=.{2,}$)/u, '') : '';
       slots[index] = {
         active: true, label,
-        startParagraph, endParagraph, count: texts.length, texts,
+        startParagraph, endParagraph, startsBelow: first.lower, endsAbove, count: texts.length, texts,
         characters: readingLength(texts.join('')), opening: openingCue(texts[0]),
         ending: stop,
         // Offset into the original paragraph, even if its first half was read earlier.
@@ -260,5 +261,34 @@
     return utmostParagraphSegments(body, 4, true);
   }
 
-  return { normalizeAssignment, findBibleBook, smartSegmentSizes, scriptureVerseUnits, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments };
+  // Only anonymous boundaries need to reach the projection window.
+  function readingJoins(ids = []) {
+    return ids.map((id, i) => !!id && id === ids[i - 1]);
+  }
+
+  function readingRange(segments, index, last) {
+    const first = segments[index], end = segments[last];
+    if (index === last) return { ...first, index, last };
+    const { startParagraph, startsBelow } = first;
+    const { endParagraph, endsAbove } = end;
+    const label = startParagraph === endParagraph ? `第 ${startParagraph} 段`
+      : startsBelow || endsAbove ? `第 ${startParagraph} 段${startsBelow ? '下半' : ''}至第 ${endParagraph} 段${endsAbove ? '上半' : ''}`
+      : `第 ${startParagraph}–${endParagraph} 段`;
+    const characters = segments.slice(index, last + 1).reduce((sum, part) => sum + part.characters, 0);
+    return { index, last, startParagraph, endParagraph, label, characters };
+  }
+
+  function readingRuns(segments, joins = []) {
+    const runs = [];
+    for (let index = 0; index < segments.length;) {
+      if (segments[index].active === false) { index++; continue; }
+      let last = index;
+      while (joins[last + 1] && segments[last + 1]?.active) last++;
+      runs.push(readingRange(segments, index, last));
+      index = last + 1;
+    }
+    return runs;
+  }
+
+  return { normalizeAssignment, findBibleBook, smartSegmentSizes, scriptureVerseUnits, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments, readingJoins, readingRange, readingRuns };
 });

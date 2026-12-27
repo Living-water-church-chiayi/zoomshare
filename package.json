@@ -15,6 +15,7 @@
     "test": "node --check src/main.js && node --check src/preload.js && node --check src/presence.js && node --check src/presence-shared.js && node --check src/assignment-shared.js && node --check src/host/host-preload.js && node --check src/host/host.js && node --check src/renderer/app.js && node --check src/renderer/session.js && node --check src/host/console.js && node --check src/renderer/bible.js && node --check scripts/test-source.js && node --check scripts/test-runtime.js && node --check scripts/test-reading-layout.js && node --check scripts/test-packaged-smoke.js && node scripts/test-source.js && node scripts/test-runtime.js && node --test server/test/*.test.mjs && node --test scripts/test-presence.js scripts/test-requested-updates.js scripts/test-devotional.js",
     "test:layout": "electron scripts/test-reading-layout.js",
     "test:host-layout": "electron scripts/test-host-layout.js",
+    "test:continuous": "electron scripts/test-continuous-reading.js",
     "test:session": "electron scripts/test-session-ui.js",
     "test:worship": "electron scripts/test-worship-ui.js",
     "test:packaged": "node scripts/test-packaged-smoke.js",

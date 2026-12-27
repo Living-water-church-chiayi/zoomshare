@@ -185,7 +185,7 @@ async function run() {
     book: $('utmostServiceTitle').textContent, unitHidden: $('readingUnit').hidden,
     cards: $('utmostAssignments').textContent
   })`);
-  assert.equal(handoff.summary, '共 2 段・2 人朗讀');
+  assert.equal(handoff.summary, '共 2 段・最多 2 人');
   assert.deepEqual(handoff.badges, []);
   assert.deepEqual(handoff.labels, ['第 1 段上半','第 1 段下半至第 2 段']);
   assert.equal(handoff.book, '《竭誠獻上》');

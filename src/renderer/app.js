@@ -31,6 +31,7 @@ let worshipActive = false;
 let worshipPlayRetryTimer = null;
 let flowStep = 'cover';
 let flowPages = [];
+let readingPlan = null;
 let flowPageScales = [];
 let flowPageIndex = 0;
 let flowLoading = false;
@@ -1680,7 +1681,7 @@ function buildMaterialPages(data) {
       if (readers.length > 1) page.hasHandoffs = true;
       page.stops = readers
         .filter(reader => reader.ending)
-        .map(reader => ({ paragraph: reader.endParagraph, end: reader.stopOffset,
+        .map((reader, index) => ({ nextSlot: index + 1, paragraph: reader.endParagraph, end: reader.stopOffset,
           start: reader.stopOffset - reader.ending.length }));
     }
     return [page];
@@ -1756,16 +1757,22 @@ function buildMaterialPages(data) {
       const combined = {
         ...reflection, prayerAt: reflection.paragraphs.length,
         paragraphs: [...reflection.paragraphs, ...prayer.paragraphs],
-        numbers: [...reflection.numbers, ...prayer.numbers]
+        numbers: [...reflection.numbers, ...prayer.numbers], formats: [...reflection.formats, ...prayer.formats]
       };
       renderFlowPageContent(combined);
       if (!flowContentOverflows()) pages.splice(-2, 2, combined);
     }
   }
-  return pages.map((page, i) => ({ ...page, progress: (i + 1) + ' / ' + pages.length }));
+  // Always measure with every marker present, so splitting a reading later still fits.
+  return pages.map((page, i) => ({ ...page, readers, progress: (i + 1) + ' / ' + pages.length }));
 }
 
 function createUtmostPageElement(page) {
+  // Change only the visible cues. Keep the original pagination and offsets so
+  // assigning, splitting and undoing during a reading never moves the text to another page.
+  const joins = readingPlan && readingPlan.date === appDateKey() ? readingPlan.joins : [];
+  const runs = page.manual && page.readers && joins.some(Boolean)
+    ? window.AssignmentShared.readingRuns(page.readers, joins) : null;
   const sheet = document.createElement('article');
   sheet.className = page.section ? 'utmost-sheet material-sheet' : 'utmost-sheet';
   if (page.hasHandoffs && !page.section) sheet.classList.add('devotional-sheet');
@@ -1848,7 +1855,8 @@ function createUtmostPageElement(page) {
     if (page.numbers) p.dataset.number = page.numbers[index];
     const format = page.formats?.[index];
     if (page.manual && format) {
-      const reader = format.reader;
+      const reader = runs ? runs.find(run => page.numbers[index] >= run.startParagraph && page.numbers[index] <= run.endParagraph)
+        : format.reader;
       if (reader && (index === 0 || page.numbers[index] === reader.startParagraph)) {
         const continued = format.offset > 0 || page.numbers[index] !== reader.startParagraph;
         const marker = document.createElement('div');
@@ -1881,7 +1889,7 @@ function createUtmostPageElement(page) {
     } else if (page.stops?.length) {
       let cursor = 0;
       for (const stop of page.stops) {
-        if (stop.paragraph !== index + 1) continue;
+        if (stop.paragraph !== index + 1 || joins[stop.nextSlot]) continue;
         const cue = document.createElement('span');
         cue.className = 'utmost-stop';
         cue.textContent = paragraph.slice(stop.start, stop.end);
@@ -4189,6 +4197,12 @@ function setupCache() {
 }
 
 async function init() {
+  window.api.onReadingJoins?.(plan => {
+    if (readingPlan?.date === plan.date && String(readingPlan?.joins) === String(plan.joins)) return;
+    readingPlan = plan;
+    const page = flowPages[flowPageIndex];
+    if (flowStep === 'utmost' && !flowLoading && page?.type === 'utmost') renderFlowPageContent(page);
+  });
   // 依平台套用原生風格字型與外觀。
   document.body.classList.add(window.api.platform === 'darwin' ? 'plat-mac' : 'plat-win');
   updateFlowDisplayScale();

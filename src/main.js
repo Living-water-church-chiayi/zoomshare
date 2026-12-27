@@ -15,6 +15,7 @@ const execFileP = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
 const { createAppUpdates } = require('./app-updates');
 const { PresenceManager, pairingStartup } = require('./presence');
+const { readingJoins } = require('./assignment-shared');
 const { createReader, dailyBread } = require('./devotional');
 const { manualReader } = require('./prayer-manual');
 const DevotionalDate = require('./devotional-date');
@@ -2729,6 +2730,7 @@ async function createWindow() {
   };
   window.webContents.on('did-start-loading', resetProjection);
   window.webContents.on('render-process-gone', resetProjection);
+  window.webContents.on('did-finish-load', () => sendReadingJoins(presenceManager.publicState()));
   window.loadFile(RENDERER_ENTRY_PATH).catch((error) => console.error('載入主畫面失敗：', error));
 
   window.webContents.on('context-menu', (_e, params) => {
@@ -2758,7 +2760,15 @@ async function createWindow() {
   });
 }
 
+function sendReadingJoins({ assignmentStats }) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('stage:reading-joins', {
+    date: assignmentStats?.date, joins: readingJoins(assignmentStats?.currentAssignment?.utmost)
+  });
+}
+
 function sendPresenceState(state = presenceManager.publicState()) {
+  sendReadingJoins(state);
   if (hostWindow && !hostWindow.isDestroyed()) hostWindow.webContents.send('presence:state', state);
 }
 

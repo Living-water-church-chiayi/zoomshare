@@ -9,9 +9,36 @@ let swapFirst = null;
 let prepKey = '';
 let stageRoster;
 let serviceKind = 'scripture';
+let joinSelection = null;
+
+function pendingRange() {
+  if (!joinSelection?.length) return null;
+  return readingRange(currentUtmostSegments, Math.min(...joinSelection), Math.max(...joinSelection));
+}
+
+function selectForReading(index) {
+  const range = joinSelection.length ? [joinSelection[0], index] : [index];
+  const from = Math.min(...range), to = Math.max(...range);
+  if (currentUtmostSegments.slice(from, to + 1).some((part, i) => !part.active || selected.utmost[from + i])) {
+    joinSelection = joinSelection.slice(0, 1);
+    renderState(currentState);
+    $('pickHint').textContent = '請選相鄰的空段，已安排的段落會保留';
+    return;
+  }
+  joinSelection = range;
+  renderState(currentState);
+}
+
+function stopJoining() {
+  if (!joinSelection) return;
+  joinSelection = null;
+  $('joinPick').setAttribute('aria-pressed', 'false');
+  $('pickHint').textContent = '';
+}
 
 function showService(kind) {
   if (kind !== serviceKind && swapping) $('swapPick').click();
+  if (kind !== serviceKind && joinSelection) $('joinPick').click();
   serviceKind = kind;
   for (const item of ['scripture','utmost']) {
     const visible = kind === item;
@@ -19,9 +46,14 @@ function showService(kind) {
     $(item === 'scripture' ? 'showScripture' : 'showUtmost').setAttribute('aria-pressed', String(visible));
   }
   $('serviceProgress').textContent = kind === 'scripture' ? '經文分段' : '朗讀分段';
+  $('joinPick').hidden = kind !== 'utmost' || !currentUtmostSegments[1]?.active;
+  const canJoin = currentUtmostSegments.some((part, i) => i > 0 && part.active && !selected.utmost[i - 1] && !selected.utmost[i]);
+  $('joinPick').disabled = !canJoin && !joinSelection;
+  $('joinPick').title = canJoin ? '選擇相鄰的空段，交給同一人連讀' : '需要至少兩個相鄰的空段';
 }
 
 function clearEdits() {
+  stopJoining();
   previousPick = null;
   swapping = false;
   swapFirst = null;
@@ -80,7 +112,17 @@ function setupConsole() {
   }).observe(document.querySelector('.host-clock-bar'));
   setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
   setupDisplayOption('hostSize', updateHostDisplayScale);
+  $('joinPick').onclick = () => {
+    if (swapping) $('swapPick').click();
+    if (joinSelection) stopJoining();
+    else {
+      joinSelection = [];
+      $('joinPick').setAttribute('aria-pressed', 'true');
+    }
+    renderState(currentState);
+  };
   $('swapPick').onclick = () => {
+    if (joinSelection) $('joinPick').click();
     swapping = !swapping;
     swapFirst = null;
     $('swapPick').setAttribute('aria-pressed', String(swapping));
@@ -162,13 +204,23 @@ function renderConsole(derived) {
   for (const group of document.querySelectorAll('.service-group, .host-actions')) group.classList.toggle('hidden', rest);
   $('undoPick').disabled = !previousPick;
   const name = (kind, i) => derived.membersById.get(selected[kind][i])?.name || '待安排';
+  const runs = readingRuns(currentUtmostSegments, readingJoins(selected.utmost));
+  const joined = runs.filter(run => run.last > run.index);
+  const describe = run => `${run.label} ${name('utmost', run.index)}`;
+  $('joinedReaders').textContent = joined.map(describe).join(' ・ ');
+  if (joinSelection) {
+    const range = pendingRange();
+    $('pickHint').textContent = !range ? '點選連讀的起點和終點，再選同工'
+      : range.index === range.last ? '再點一段，選到的範圍會一起安排' : '已選好連讀範圍，請點一個姓名';
+  }
   const order = [];
   for (const kind of ['scripture', 'utmost']) {
     const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
     const slots = segments.flatMap((s, i) => s.active === false ? [] : [selected[kind][i]]);
     $(kind + 'Count').textContent = slots.length ? `${slots.filter(Boolean).length} / ${slots.length}` : '';
     if (selected[kind].some(Boolean)) order.push((kind === 'scripture' ? '經文 ' : $('utmostServiceTitle').textContent + ' ') +
-      selected[kind].map((id, i) => id ? name(kind, i) : '＿').join(' → '));
+      (kind === 'utmost' && joined.length ? runs.map(run => selected.utmost[run.index] ? describe(run) : '＿')
+        : selected[kind].map((id, i) => id ? name(kind, i) : '＿')).join(' → '));
   }
   showService(serviceKind);
   $('orderSummary').textContent = rest ? '' : order.join('\n');
@@ -177,7 +229,8 @@ function renderConsole(derived) {
   $('stageReopen').hidden = !stage?.recover;
   $('stageReader').hidden = !reading;
   if (!reading) { lastPage = ''; return; }
-  const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
+  const segments = kind === 'scripture' ? currentScriptureSegments : runs;
+  const readerName = i => name(kind, segments[i].index ?? i);
   const slots = segments.map((segment, i) => {
     if (segment.active === false) return -1;
     if (kind === 'scripture') return stage.readers.includes(i + 1) ? i : -1;
@@ -185,7 +238,11 @@ function renderConsole(derived) {
     return i;
   }).filter(i => i >= 0);
   const page = stage.date + '/' + kind + '/' + stage.page;
-  if (page !== lastPage || !slots.includes(readingSlot)) readingSlot = slots[0];
+  // Remember the original slot, not the position of a button that can disappear on undo.
+  const slotOf = i => segments[i].index ?? i;
+  const active = page === lastPage ? slots.find(i => readingSlot >= slotOf(i) && readingSlot <= (segments[i].last ?? i)) : undefined;
+  const currentIndex = active ?? slots[0];
+  if (currentIndex !== undefined) readingSlot = slotOf(currentIndex);
   lastPage = page;
   const book = $('utmostServiceTitle').textContent;
   $('stagePage').textContent = (kind === 'scripture' ? '經文' : book) + ' · 第 ' + stage.page + ' / ' + stage.pages + ' 頁';
@@ -194,13 +251,13 @@ function renderConsole(derived) {
   for (const i of slots) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = segments[i].label + ' ' + name(kind, i);
-    button.setAttribute('aria-pressed', String(i === readingSlot));
-    button.onclick = () => { readingSlot = i; renderConsole(stageRoster); choices.children[slots.indexOf(i)]?.focus({ preventScroll: true }); };
+    button.textContent = segments[i].label + ' ' + readerName(i);
+    button.setAttribute('aria-pressed', String(i === currentIndex));
+    button.onclick = () => { readingSlot = slotOf(i); renderConsole(stageRoster); choices.children[slots.indexOf(i)]?.focus({ preventScroll: true }); };
     choices.append(button);
   }
-  const current = segments[readingSlot];
-  const next = segments.findIndex((segment, i) => i > readingSlot && segment.active !== false);
+  const current = segments[currentIndex];
+  const next = segments.findIndex((segment, i) => i > currentIndex && segment.active !== false);
   const continues = current && stage.page < stage.pages && (kind === 'scripture'
     ? stage.nextReader === readingSlot + 1
     : stage.nextParagraph >= current.startParagraph && stage.nextParagraph <= current.endParagraph);
@@ -208,9 +265,9 @@ function renderConsole(derived) {
   if (continues) {
     after = '下一頁續讀';
   } else if (next >= 0 && slots.includes(next)) {
-    after = selected[kind][next] ? '接著由 ' + name(kind, next) + ' 朗讀' : '下一段待安排';
+    after = selected[kind][slotOf(next)] ? '接著由 ' + readerName(next) + ' 朗讀' : '下一段待安排';
   } else if (next >= 0) {
-    after = '接著讀 ' + segments[next].label + ' · ' + name(kind, next);
+    after = '接著讀 ' + segments[next].label + ' · ' + readerName(next);
   } else if (kind === 'scripture') {
     after = '接著讀' + book + ' · ' + name('utmost', 0);
   } else {

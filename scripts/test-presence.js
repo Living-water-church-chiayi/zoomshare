@@ -154,6 +154,19 @@ test('closing and reopening the host immediately preserves edits across slow sav
   assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');
 });
 
+test('legacy services that silently drop repeated readers leave a visible unsaved draft', async (t) => {
+  const manager = new PresenceManager();
+  manager.device = { serviceUrl: 'https://example.test', token: 'trial' };
+  const date = devotionalDate.dateKey();
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    ok: true, assignmentStats: { date, currentAssignment: { scripture: [], utmost: ['A'] } }
+  }));
+  const utmost = ['A', 'A', 'A'];
+  await assert.rejects(manager.saveAssignments({ date, scripture: [], utmost }), /同步服務未完整保留段落/);
+  assert.deepEqual(manager.publicState().assignmentStats.currentAssignment.utmost, utmost);
+  assert.match(manager.publicState().assignmentError, /未儲存/);
+});
+
 test('an unsuccessful assignment is marked unsaved and the next edit can succeed', async (t) => {
   const manager = new PresenceManager();
   manager.device = { serviceUrl: 'https://example.test', token: 'trial' };

@@ -90,6 +90,7 @@
       </div>
       <div class="host-tools host-actions">
         <strong id="serviceProgress"></strong>
+        <button type="button" id="joinPick" aria-pressed="false" aria-controls="utmostAssignments" hidden>連讀</button>
         <button type="button" id="undoPick" disabled>復原</button>
         <button type="button" id="swapPick" aria-pressed="false">對調</button>
       </div>
@@ -114,6 +115,7 @@
         </section>
         <div class="assignment-group" aria-label="朗讀段落">
           <h3 id="readingUnit" hidden></h3>
+          <div id="joinedReaders" role="status"></div>
           <div id="utmostAssignments" class="assignment-grid"></div>
         </div>
         <div class="eligible-group">

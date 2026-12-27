@@ -2,7 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 const { buildRosterMatcher, deriveRosterPresence, matchRosterMemberIds, readingCandidates, compareReadingPriority, defaultFullTimeMemberIds } = window.PresenceShared;
-const { normalizeAssignment, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments } = window.AssignmentShared;
+const { normalizeAssignment, scriptureSegments, utmostParagraphSegments, manualParagraphSegments, utmostReadingSegments,
+  readingJoins, readingRange, readingRuns } = window.AssignmentShared;
 
 let currentState = null;
 let currentMeetingUuid = '';
@@ -244,6 +245,8 @@ function renderAssignmentCards(kind, segments, derived) {
   const container = $(kind === 'scripture' ? 'scriptureAssignments' : 'utmostAssignments');
   container.replaceChildren();
   const values = selected[kind];
+  const joining = kind === 'utmost' && joinSelection;
+  const pending = joining && pendingRange();
   segments.forEach((segment, index) => {
     const memberId = String(values[index] || '');
     // Keep a saved name accessible for clearing if the article has changed.
@@ -256,20 +259,21 @@ function renderAssignmentCards(kind, segments, derived) {
     card.dataset.index = String(index);
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-pressed', String(activeSlots[kind] === index));
+    const active = joining ? !!pending && index >= pending.index && index <= pending.last : activeSlots[kind] === index;
+    card.setAttribute('aria-pressed', String(active));
     card.addEventListener('keydown', event => {
       if (event.target !== card || !['Enter', ' '].includes(event.key)) return;
       event.preventDefault();
       card.click();
       container.children[index]?.focus({ preventScroll: true });
     });
-    if (activeSlots[kind] === index) card.classList.add('active');
+    if (active) card.classList.add('active');
     if (member && !online) {
       card.classList.add('offline');
       const replacement = eligibleCandidates(kind, derived)
         .filter(item => !selected[kind].includes(String(item.memberId)) && !assignmentStats(String(item.memberId)).readYesterday)
         .sort((a,b) => compareReadingPriority(a,b,assignmentStats))[0];
-      if (replacement && segment.active !== false) {
+      if (replacement && segment.active !== false && !joining) {
         const replace = document.createElement('button');
         replace.type = 'button';
         replace.className = 'replace-reader';
@@ -290,7 +294,7 @@ function renderAssignmentCards(kind, segments, derived) {
     range.className = 'reader-scope';
     range.textContent = segment.label;
     const name = document.createElement('strong');
-    name.textContent = member ? member.name : index === activeSlots[kind] ? '請選同工' : '待安排';
+    name.textContent = member ? member.name : !active ? '待安排' : joining ? '已選取' : '請選同工';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
     else if (member) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
@@ -304,7 +308,7 @@ function renderAssignmentCards(kind, segments, derived) {
     }
     card.appendChild(details);
 
-    if (member) {
+    if (member && !joining) {
       const clear = document.createElement('button');
       clear.type = 'button';
       clear.className = 'clear-assignment';
@@ -324,7 +328,13 @@ function renderEligibleList(kind, derived) {
   container.replaceChildren();
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
-  target.textContent = `安排 ${segment.label}`;
+  const joining = kind === 'utmost' && joinSelection;
+  const range = joining && pendingRange();
+  const ready = range && range.index !== range.last;
+  target.textContent = `${selected[kind][activeSlots[kind]] ? '改派' : '安排'} ${segment.label}`;
+  if (joining) target.textContent = !ready ? '請先選連續兩段以上'
+    : `連讀 ${range.label}${Number.isFinite(range.characters) ? ` · ${range.characters} 字` : ''}`;
+  const runs = kind === 'utmost' ? readingRuns(segments, readingJoins(selected.utmost)) : [];
   const candidates = eligibleCandidates(kind, derived);
   if (!candidates.length) {
     const empty = document.createElement('div');
@@ -343,7 +353,7 @@ function renderEligibleList(kind, derived) {
     button.dataset.memberId = memberId;
     button.dataset.kind = kind;
     const assignedIndex = selected[kind].indexOf(memberId);
-    const selectedHere = assignedIndex === activeSlots[kind];
+    const selectedHere = !joining && selected[kind][activeSlots[kind]] === memberId;
     const selectedAnywhere = assignedIndex >= 0;
     if (selectedAnywhere) button.classList.add('selected');
     if (selectedHere) button.classList.add('selected-here');
@@ -352,6 +362,7 @@ function renderEligibleList(kind, derived) {
       button.disabled = true;
       button.classList.add('recently-read');
     }
+    if (joining && !ready) button.disabled = true;
     const name = document.createElement('strong');
     name.textContent = member.name;
     const details = document.createElement('small');
@@ -359,7 +370,8 @@ function renderEligibleList(kind, derived) {
       const status = document.createElement('span');
       status.className = 'reader-info';
       status.textContent = `已安排・本週閱讀 ${stats.totalCount} 次`;
-      details.append(segments[assignedIndex]?.label || '已安排', status);
+      const ranges = runs.filter(run => selected[kind][run.index] === memberId).map(run => run.label);
+      details.append(ranges.join('、') || segments[assignedIndex]?.label || '已安排', status);
     } else details.textContent = stats.readYesterday ? '昨天已讀' : `本週 ${stats.totalCount} 次`;
     button.title = `${member.name} · 本週閱讀 ${stats.totalCount} 次`;
     button.append(name, details);
@@ -504,7 +516,8 @@ function renderState(state) {
   $('scriptureRangeSummary').textContent = `${reference ? `${reference}・` : ''}${scriptureSegmentSummary(currentScriptureSegments)}`;
   const paragraphCount = Math.max(0, ...currentUtmostSegments.map(item => item.endParagraph));
   const readers = currentUtmostSegments.filter(item => item.active).length;
-  const allocation = materialName === '竭誠獻上' ? `${readers} 人朗讀` : '最多 4 人';
+  const assigned = new Set(selected.utmost.filter((id, i) => id && currentUtmostSegments[i].active));
+  const allocation = assigned.size ? `已排 ${assigned.size} 人` : `最多 ${readers} 人`;
   $('utmostParagraphSummary').textContent = paragraphCount ? `共 ${paragraphCount} 段・${allocation}` : '保留 4 個名額';
 
   renderTodaySharing(state);
@@ -575,12 +588,16 @@ function chooseCandidate(event) {
     return;
   }
   const existingIndex = values.indexOf(memberId);
-  if (existingIndex >= 0 && existingIndex !== index) {
+  if (kind === 'scripture' && existingIndex >= 0 && existingIndex !== index) {
     activeSlots[kind] = existingIndex;
     renderState(currentState);
     $('pickHint').textContent = '已選取這位同工原本的分段，不會重複安排。';
     return;
   }
+  const range = kind === 'utmost' && pendingRange();
+  if (kind === 'utmost' && joinSelection && (!range || range.index === range.last ||
+    values.slice(range.index, range.last + 1).some(Boolean))) return;
+  if (!range && values[index] === memberId) return;
   rememberPick();
   let removedFromUtmost = false;
   if (kind === 'scripture') {
@@ -590,11 +607,13 @@ function chooseCandidate(event) {
       return '';
     });
   }
-  values[index] = memberId;
+  const last = range ? range.last : index;
+  if (range) values.fill(memberId, range.index, last + 1);
+  else values[index] = memberId;
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
-  const next = values.findIndex((value, i) => !value && i > index && segments[i]?.active !== false);
+  const next = values.findIndex((value, i) => !value && i > last && segments[i]?.active !== false);
   const first = values.findIndex((value, i) => !value && segments[i]?.active !== false);
-  activeSlots[kind] = next >= 0 ? next : first >= 0 ? first : index;
+  activeSlots[kind] = next >= 0 ? next : first >= 0 ? first : last;
   renderState(currentState);
   if (removedFromUtmost) showNotice('已改為讀經文，並移除原本的朗讀安排。');
   saveAssignments();
@@ -616,6 +635,7 @@ function activateAssignment(event) {
   const card = event.target.closest('.assignment-card');
   if (!card) return;
   if (swapCard(card)) return;
+  if (joinSelection && card.dataset.kind === 'utmost') return selectForReading(Number(card.dataset.index));
   $('pickHint').textContent = '';
   activeSlots[card.dataset.kind] = Number(card.dataset.index);
   renderState(currentState);
@@ -634,10 +654,13 @@ function setReadingTitle(result) {
 function applyMaterial(result) {
   if (result?.dateKey && result.dateKey !== taipeiDateKey()) return;
   ensureCurrentHostDate();
+  const previousMaterial = materialName;
   setReadingTitle(result);
   const body = result?.ok ? String(result.body || '') : '';
-  currentUtmostSegments = result?.entries?.[0]?.id ? manualParagraphSegments(body)
+  const next = result?.entries?.[0]?.id ? manualParagraphSegments(body)
     : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
+  if (previousMaterial !== materialName || next.some((part, i) => part.label !== currentUtmostSegments[i]?.label)) clearEdits();
+  currentUtmostSegments = next;
   materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';
   if (currentState) renderState(currentState);
 }
