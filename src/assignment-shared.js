@@ -242,6 +242,7 @@
       const label = startParagraph === endParagraph ? `第 ${startParagraph} 段` : `第 ${startParagraph}–${endParagraph} 段`;
       const extra = {};
       if (weights) {
+        extra.texts = paragraphs.slice(startParagraph - 1, endParagraph);
         extra.opening = openingCue(paragraphs[startParagraph - 1]);
         extra.characters = weights.slice(startParagraph - 1, endParagraph).reduce((sum, value) => sum + value, 0);
       }

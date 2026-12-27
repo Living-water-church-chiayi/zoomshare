@@ -319,7 +319,7 @@ function rendererHarnessSource() {
           renderFlowPageContent(page);
           return { overflow: flowContentOverflows(), text: Array.from(document.querySelectorAll('.utmost-paragraph'), el => el.textContent).join(''),
             numbers: page.numbers, section: page.section, verse: page.verse.text,
-            readers: Array.from(document.querySelectorAll('.manual-sheet .scripture-reader'), el => el.textContent) };
+            readers: Array.from(document.querySelectorAll('.manual-sheet .utmost-paragraph'), el => el.dataset.paragraph) };
         });
         renderFlowPageContent(pages[preview]);
         return results;
@@ -1070,10 +1070,8 @@ async function run() {
       assert.deepEqual([...new Set(pages.flatMap(page => page.numbers))], [1,2,3,4,5,6,7,8]);
       assert.equal(pages[0].readers[0], '第 1 段');
       assert.equal(pages[1].readers[0], '第 1 段（續）');
-      assert.deepEqual(pages.flatMap(page => page.readers).filter(label => !label.includes('續')),
-        require('../src/assignment-shared').manualParagraphSegments(
-          data.entries.map(e => e.sections[0].text).join('\n\n')
-        ).map(segment => segment.label));
+      for (const page of pages) assert.deepEqual(page.readers.map(label => label.replace('（續）','')),
+        page.numbers.map(n => `第 ${n} 段`));
       const shortEntry = { ...entry, sections: [{ name: '正文', text: '前文引述經文。\n\n第一行\n第二行\n第三行', scripture: [[[2,6]], []] }] };
       const shortPages = await window.webContents.executeJavaScript(
         'window.__readingLayoutHarness.paginateMaterial(' + JSON.stringify({ entries: [shortEntry] }) + ')', true);

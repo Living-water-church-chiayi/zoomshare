@@ -11,6 +11,7 @@ let selected = { scripture: [], utmost: [] };
 let activeSlots = { scripture: 0, utmost: 0 };
 let currentScriptureSegments = [];
 let currentUtmostSegments = utmostParagraphSegments('', 4);
+const expandedParagraphs = new Set();
 let materialName = '竭誠獻上';
 let materialError = '';
 let currentScriptureConfig = null;
@@ -61,6 +62,7 @@ function taipeiDateKey(now = new Date()) {
 
 function resetDailyAssignments() {
   clearEdits();
+  expandedParagraphs.clear();
   selected = { scripture: [], utmost: [] };
   activeSlots = { scripture: 0, utmost: 0 };
   assignmentsHydrated = false;
@@ -209,7 +211,7 @@ function updateAssignmentSegments(scriptureSource) {
   selected.utmost = currentUtmostSegments.map((_segment, index) => String(selected.utmost[index] || ''));
   if (activeSlots.scripture >= selected.scripture.length) activeSlots.scripture = 0;
   if (activeSlots.utmost >= selected.utmost.length ||
-      (materialName === '竭誠獻上' && currentUtmostSegments[0]?.active &&
+      (currentUtmostSegments[0]?.active &&
        !currentUtmostSegments[activeSlots.utmost]?.active)) activeSlots.utmost = 0;
 }
 
@@ -241,6 +243,51 @@ function renderTodaySharing(state) {
     : '';
 }
 
+function appendReadingText(card, segment, index) {
+  const body = document.createElement('div');
+  body.className = 'reading-text';
+  segment.texts.forEach((text, offset) => {
+    const paragraph = document.createElement('p');
+    if (segment.texts.length > 1) {
+      const label = document.createElement('b');
+      const half = offset === 0 && segment.startsBelow ? '下半'
+        : offset === segment.texts.length - 1 && segment.endsAbove ? '上半' : '';
+      label.textContent = `第 ${segment.startParagraph + offset} 段${half}`;
+      paragraph.append(label);
+    }
+    const content = document.createElement('span');
+    content.id = `reading-${index}-${offset}`;
+    content.textContent = text;
+    paragraph.append(content);
+    const chars = Array.from(text);
+    if (chars.length > 68) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'expand-paragraph';
+      more.setAttribute('aria-controls', content.id);
+      const update = () => {
+        const expanded = expandedParagraphs.has(content.id);
+        content.textContent = expanded ? text : chars.slice(0, 22).join('') + '……' + chars.slice(-16).join('');
+        more.textContent = expanded ? '收合' : '看全文';
+        more.setAttribute('aria-expanded', String(expanded));
+      };
+      more.onclick = event => {
+        event.stopPropagation();
+        if (expandedParagraphs.has(content.id)) expandedParagraphs.delete(content.id);
+        else expandedParagraphs.add(content.id);
+        update();
+        if (more.getBoundingClientRect().top < document.querySelector('.host-clock-bar').offsetHeight) {
+          paragraph.scrollIntoView({ block: 'start' });
+        }
+      };
+      update();
+      paragraph.append(more);
+    }
+    body.append(paragraph);
+  });
+  card.append(body);
+}
+
 function renderAssignmentCards(kind, segments, derived) {
   const container = $(kind === 'scripture' ? 'scriptureAssignments' : 'utmostAssignments');
   container.replaceChildren();
@@ -250,22 +297,24 @@ function renderAssignmentCards(kind, segments, derived) {
   segments.forEach((segment, index) => {
     const memberId = String(values[index] || '');
     // Keep a saved name accessible for clearing if the article has changed.
-    if (kind === 'utmost' && materialName === '竭誠獻上' && segments[0]?.active && !segment.active && !memberId) return;
+    if (kind === 'utmost' && segments[0]?.active && !segment.active && !memberId) return;
     const member = memberId ? derived.membersById.get(memberId) : null;
     const online = member && derived.onlineMembers.some((item) => String(item.memberId) === memberId);
     const card = document.createElement('article');
     card.className = 'assignment-card';
     card.dataset.kind = kind;
     card.dataset.index = String(index);
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
     const active = joining ? !!pending && index >= pending.index && index <= pending.last : activeSlots[kind] === index;
-    card.setAttribute('aria-pressed', String(active));
+    const trigger = segment.texts ? document.createElement('button') : card;
+    trigger.tabIndex = 0;
+    trigger.setAttribute('role', 'button');
+    trigger.setAttribute('aria-pressed', String(active));
     card.addEventListener('keydown', event => {
-      if (event.target !== card || !['Enter', ' '].includes(event.key)) return;
+      if (event.target !== trigger || !['Enter', ' '].includes(event.key)) return;
       event.preventDefault();
       card.click();
-      container.children[index]?.focus({ preventScroll: true });
+      const current = container.querySelector(`[data-index="${index}"]`);
+      (current?.querySelector('.reading-pick') || current)?.focus({ preventScroll: true });
     });
     if (active) card.classList.add('active');
     if (member && !online) {
@@ -297,14 +346,22 @@ function renderAssignmentCards(kind, segments, derived) {
     name.textContent = member ? member.name : !active ? '待安排' : joining ? '已選取' : '請選同工';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
-    else if (member) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
+    else if (member && !segment.texts) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
     else details.textContent = '';
-    card.append(range, name);
+    if (segment.texts) {
+      card.classList.add('reading-card');
+      trigger.type = 'button';
+      trigger.className = 'reading-pick';
+      trigger.setAttribute('aria-label', `${segment.label}，${name.textContent}`);
+      trigger.append(name);
+      card.append(range, trigger);
+    } else card.append(range, name);
     if (Number.isFinite(segment.characters)) {
       const amount = document.createElement('span');
       amount.className = 'assignment-amount';
       amount.textContent = `${segment.characters} 字`;
-      name.appendChild(amount);
+      if (segment.texts) range.append(amount);
+      else name.appendChild(amount);
     }
     card.appendChild(details);
 
@@ -318,6 +375,7 @@ function renderAssignmentCards(kind, segments, derived) {
       clear.setAttribute('aria-label', `清除${segment.label}的安排：${member.name}`);
       card.appendChild(clear);
     }
+    if (segment.texts) appendReadingText(card, segment, index);
     container.appendChild(card);
   });
 }
@@ -637,8 +695,16 @@ function activateAssignment(event) {
   if (swapCard(card)) return;
   if (joinSelection && card.dataset.kind === 'utmost') return selectForReading(Number(card.dataset.index));
   $('pickHint').textContent = '';
-  activeSlots[card.dataset.kind] = Number(card.dataset.index);
+  const index = Number(card.dataset.index);
+  activeSlots[card.dataset.kind] = index;
+  if (card.dataset.kind === 'utmost' && projection?.step === 'utmost') {
+    const part = currentUtmostSegments[index];
+    if (!projection.paragraphs.length || projection.paragraphs.some(n => n >= part.startParagraph && n <= part.endParagraph)) {
+      readingSlot = index;
+    }
+  }
   renderState(currentState);
+  if (event.target.closest('.reading-pick')) $('utmostEligibleList').firstElementChild?.scrollIntoView({block:'nearest'});
 }
 
 function setReadingTitle(result) {
@@ -659,7 +725,10 @@ function applyMaterial(result) {
   const body = result?.ok ? String(result.body || '') : '';
   const next = result?.entries?.[0]?.id ? manualParagraphSegments(body)
     : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
-  if (previousMaterial !== materialName || next.some((part, i) => part.label !== currentUtmostSegments[i]?.label)) clearEdits();
+  if (previousMaterial !== materialName || next.some((part, i) => part.label !== currentUtmostSegments[i]?.label)) {
+    clearEdits();
+    expandedParagraphs.clear();
+  }
   currentUtmostSegments = next;
   materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';
   if (currentState) renderState(currentState);

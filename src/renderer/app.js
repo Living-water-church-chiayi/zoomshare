@@ -1857,13 +1857,12 @@ function createUtmostPageElement(page) {
     if (page.manual && format) {
       const reader = runs ? runs.find(run => page.numbers[index] >= run.startParagraph && page.numbers[index] <= run.endParagraph)
         : format.reader;
-      if (reader && (index === 0 || page.numbers[index] === reader.startParagraph)) {
-        const continued = format.offset > 0 || page.numbers[index] !== reader.startParagraph;
-        const marker = document.createElement('div');
-        marker.className = 'scripture-reader';
-        marker.textContent = reader.label + (continued ? '（續）' : '');
-        if (continued) marker.classList.add('is-continuation');
-        body.appendChild(marker);
+      if (reader) {
+        const number = page.numbers[index];
+        const continued = format.offset > 0 || (index === 0 && number !== reader.startParagraph);
+        p.dataset.paragraph = `第 ${number} 段${continued ? '（續）' : ''}`;
+        if (continued) p.classList.add('continued-reading');
+        if (number === reader.startParagraph && !format.offset) p.classList.add('reading-start');
       }
       if (format.offset) p.classList.add('is-continuation');
       if (format.stanza) p.classList.add('manual-stanza');

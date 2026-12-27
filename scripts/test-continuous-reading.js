@@ -122,13 +122,26 @@ async function run() {
     await host.click('#showUtmost');
     assert.deepEqual(await host.js('assignmentPayload().utmost'), expected);
   }
-  const paragraphs = ['天還沒有全亮。','我們安靜片刻。','一起獻上感謝。'];
+  const paragraphs = [
+    '清晨，窗外的鳥聲喚醒了我。我翻開聖經，把今天的第一段時間留給神。',
+    '昨天，我和一位朋友起了爭執。讀到饒恕的話，我決定先打電話向他道歉。',
+    '主啊，求祢賜我勇氣，讓我願意聽完朋友的心聲，也誠實說出自己的虧欠。'
+  ];
   material = { ok:true, label:'竭誠獻上', title:'在盼望中等候', dateKey:date, body:paragraphs.join('\n\n') };
   await reopen();
   const part = i => host.click(`#utmostAssignments .assignment-card:nth-child(${i})`);
   const pick = i => host.click(`#utmostEligibleList [data-member-id=u${i}]`);
-  const next = () => host.js(`$('stageNext').textContent`);
-  const choices = () => host.js(`[...$('stageChoices').children].map(e=>e.textContent)`);
+  const next = () => host.js(`document.querySelector('.reading-handoff')?.textContent || ''`);
+  const contents = () => host.js(`[...document.querySelectorAll('.reading-text p span')].map(e=>e.textContent)`);
+  const labels = () => screen.js(`[...document.querySelectorAll('.manual-sheet .utmost-paragraph')].map(e=>e.dataset.paragraph)`);
+  async function showArticle(name, width = 400, height = 840, scale = '1.24') {
+    await host.size(width, height);
+    await host.js(`$('hostSize').value='${scale}'; updateHostDisplayScale(); window.scrollTo(0,0)`);
+    await wait(150);
+    assert.ok(await host.js(`document.body.scrollWidth <= innerWidth`));
+    assert.ok(await host.js(`$('stageChoices').childElementCount === 0 && !$('stageNext').textContent`));
+    await host.capture(name);
+  }
   const stats = async ids => {
     const result = await service.assignmentSummary('demo', date);
     assert.deepEqual(result.currentAssignment.utmost, ids);
@@ -146,28 +159,29 @@ async function run() {
   };
   await host.click('#joinPick');
   await part(1); await part(2); await part(3);
-  assert.equal(await host.js(`$('utmostTargetSummary').textContent`), '連讀 第 1–3 段 · 18 字');
+  assert.match(await host.js(`$('utmostTargetSummary').textContent`), /^連讀 第 1–3 段 · \d+ 字$/);
   await host.capture('select');
   const aaa = ['u0','u0','u0'];
   await pick(0); await stats(aaa);
   await reopen(aaa); await stats(aaa);
   assert.equal(await host.js(`$('utmostParagraphSummary').textContent`), '共 3 段・已排 1 人');
-  assert.equal(await host.js(`$('joinedReaders').textContent`), '第 1–3 段 王小明');
+  assert.deepEqual(await contents(), paragraphs);
   await host.capture('reopened');
   await project();
-  assert.deepEqual(await choices(), ['第 1–3 段 王小明']);
-  assert.equal(await next(), '最後一頁');
+  await showArticle('utmost-xl');
+  assert.ok(await host.js(`$('reading-1-0').getBoundingClientRect().bottom < innerHeight`));
+  assert.equal(await next(), '');
   await part(2); await pick(1); await stats(['u0','u1','u0']);
-  assert.deepEqual(await choices(), ['第 1 段 王小明','第 2 段 林平安','第 3 段 王小明']);
+  await part(1);
   assert.equal(await next(), '接著由 林平安 朗讀');
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 2);
-  await host.capture('split'); await screen.capture('split-screen');
-  await host.click('#stageChoices button:nth-child(2)');
+  await showArticle('split',400,840,'1'); await screen.capture('split-screen');
+  await part(2);
   assert.equal(await next(), '接著由 王小明 朗讀');
   await host.capture('return');
   await host.click('#undoPick'); await stats(aaa);
-  assert.deepEqual(await choices(), ['第 1–3 段 王小明']);
-  assert.equal(await next(), '最後一頁');
+  assert.deepEqual(await contents(), paragraphs);
+  assert.equal(await next(), '');
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 0);
   assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`), paragraphs);
   await host.capture('undo'); await screen.capture('undo-screen');
@@ -184,36 +198,78 @@ async function run() {
   await part(2); await pick(0); await stats(['u0','u0','u1']);
   await project();
   assert.equal(stage.pages, 2);
-  assert.deepEqual(await choices(), ['第 1–2 段 王小明']);
+  assert.deepEqual(await labels(), ['第 1 段']);
   assert.equal(await next(), '下一頁續讀');
-  await host.capture('page1'); await screen.capture('page1-screen');
+  await showArticle('page1',400,840,'1'); await screen.capture('page1-screen');
   host.wc.sendInputEvent({type:'keyDown', keyCode:'Right'});
   host.wc.sendInputEvent({type:'keyUp', keyCode:'Right'});
   await host.until(`projection.page === 2`);
-  assert.deepEqual(await choices(), ['第 1–2 段 王小明','第 3 段 林平安']);
   assert.equal(await next(), '接著由 林平安 朗讀');
-  assert.deepEqual(await screen.js(`[...document.querySelectorAll('.manual-sheet .scripture-reader')].map(e=>e.textContent)`),
-    ['第 1–2 段（續）','第 3 段']);
+  assert.deepEqual(await labels(), ['第 2 段（續）','第 3 段']);
   assert.deepEqual(await screen.js('flowPages.flatMap(p=>p.paragraphs)'), paragraphs);
   assert.equal(await screen.js('flowContentOverflows()'), false);
-  await host.capture('page2'); await screen.capture('page2-screen');
-  await host.size(320,700);
-  await host.js(`$('hostSize').value='1.24'; updateHostDisplayScale()`);
-  await wait(150);
-  assert.ok(await host.js(`document.body.scrollWidth <= innerWidth`));
-  await host.capture('narrow');
+  await showArticle('manual-xl'); await screen.capture('page2-screen');
+  await showArticle('narrow',320,700);
+  assert.ok(await host.js(`$('reading-1-0').getBoundingClientRect().bottom < innerHeight`));
   await host.size(400,800);
   await host.js(`$('hostSize').value='1'; updateHostDisplayScale()`);
-  await host.click('#stageChoices button:nth-child(2)');
   await part(2); await pick(2);
-  assert.deepEqual(await choices(), ['第 2 段 陳信義','第 3 段 林平安']);
-  assert.equal(await host.js(`$('stageChoices').querySelector('[aria-pressed=true]').textContent`),'第 3 段 林平安');
+  assert.deepEqual(await host.js('assignmentPayload().utmost'), ['u0','u2','u1']);
   assert.equal(await screen.js('flowPageIndex'), 1);
-  assert.equal(await screen.js(`document.querySelector('.manual-sheet .scripture-reader').textContent`),'第 2 段');
+  assert.deepEqual(await labels(), ['第 2 段','第 3 段']);
   await host.click('#undoPick');
-  assert.equal(await screen.js(`document.querySelector('.manual-sheet .scripture-reader').textContent`),'第 1–2 段（續）');
-  assert.deepEqual(errors, []);
+  assert.deepEqual(await labels(), ['第 2 段（續）','第 3 段']);
   console.log('PASS manual two slots across two pages, occupied slot protected, handoff and narrow window');
+
+  screen.win.destroy(); screen = null; stage = null;
+  await manager.saveAssignments({date,scripture:[],utmost:[]});
+  const longText = '在這個安靜的早晨，讓我們記念那些獨自照顧家人的朋友。' +
+    '也求祢教我們學習聆聽，在別人願意開口時放下自己的工作，給他足夠的時間說完心裡的話。'.repeat(20) +
+    '讓每一個走進這個家的朋友都感受到祢的愛。';
+  const manual = [paragraphs[0],paragraphs[1],longText];
+  const text = manual.join('\n\n');
+  material = {...material, body:text, entries:[{id:'下冊第15天', title:'為家人與朋友禱告', sections:[{name:'正文',text}]}]};
+  await reopen();
+  await host.click('#joinPick'); await part(1); await part(2); await pick(0);
+  await host.click('#utmostAssignments .reading-card:nth-child(3) .reading-pick');
+  await pick(1); await stats(['u0','u0','u1']);
+  await project();
+  assert.ok(stage.pages >= 3);
+  assert.deepEqual((await labels()).slice(0,2), ['第 1 段','第 2 段']);
+  assert.equal(await screen.js('flowPages.flatMap(p=>p.paragraphs).join(\'\')'),manual.join(''));
+  await screen.capture('manual-screen');
+  await showArticle('manual-together-xl',416,900);
+  const preview = (await contents())[2];
+  assert.ok(preview.startsWith(longText.slice(0,15)) && preview.endsWith(longText.slice(-14)) && preview.includes('……'));
+  await host.click('.expand-paragraph');
+  assert.deepEqual(await contents(), manual);
+  await host.capture('expanded');
+  await host.click('.expand-paragraph');
+  assert.equal((await contents())[2],preview);
+  host.wc.sendInputEvent({type:'keyDown', keyCode:'Right'});
+  host.wc.sendInputEvent({type:'keyUp', keyCode:'Right'});
+  await host.until(`projection.page === 2`);
+  assert.equal(await next(), '下一頁續讀');
+  assert.equal(await screen.js('flowContentOverflows()'), false);
+  await screen.capture('long-screen');
+  console.log('PASS full text and exact paragraph numbers, expansion, collapse and multi-page single paragraph');
+
+  screen.win.destroy(); screen = null; stage = null;
+  await manager.saveAssignments({date,scripture:[],utmost:[]});
+  const four = [...paragraphs,'當夜幕低垂，我把這一天遇見的人帶到主面前，為每一份和好的機會感謝祂。'];
+  material = {ok:true, dateKey:date, label:'竭誠獻上', title:'和好的一步', body:four.join('\n\n')};
+  await reopen();
+  const first = '#utmostAssignments .assignment-card:first-child';
+  assert.deepEqual(await host.js(`[...document.querySelectorAll('${first} .reading-text b')].map(el=>el.textContent)`),['第 1 段','第 2 段']);
+  assert.deepEqual(await contents(),four);
+  await host.click(first+' .reading-pick'); await pick(0); await stats(['u0']);
+  await project();
+  await showArticle('utmost-group-xl',416,900);
+  assert.ok(await host.js(`$('reading-0-1').getBoundingClientRect().bottom < innerHeight`));
+  assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`),four);
+  await screen.capture('utmost-group-screen');
+  console.log('PASS two original paragraphs within a single pre-planned reading range');
+  assert.deepEqual(errors, []);
   const trial = new PresenceManager({localTrial:true});
   await trial.saveAssignments({date, scripture:[], utmost:aaa});
   const restored = new PresenceManager({localTrial:true});

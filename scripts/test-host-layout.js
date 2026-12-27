@@ -163,11 +163,12 @@ async function run() {
     ['utmostServiceTitle','readingUnit','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
   `);
   assert.deepEqual(manualLabels, ['《嚴肅會禱告手冊》','下冊第15天、下冊第16天','今日分享','共 5 段・最多 4 人']);
-  assert.doesNotMatch(await evaluate("$('utmostAssignments').textContent"), /甲|乙|丙|丁|戊/);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#utmostAssignments .reading-text p span')].map(node=>node.textContent)`),
+    ['甲','乙','丙\n同段第二行','丁','戊']);
   assert.equal(await evaluate("document.querySelectorAll('.console-header svg, input[type=search]').length"), 0);
   assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
   assert.deepEqual(await window.webContents.executeJavaScript(
-    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent)"
+    "Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.firstChild.textContent)"
   ), ['第 1–2 段','第 3 段','第 4 段','第 5 段']);
   assert.deepEqual(await window.webContents.executeJavaScript(
     "Array.from(document.querySelectorAll('#utmostAssignments .assignment-amount'), el => el.textContent)"
@@ -181,7 +182,7 @@ async function run() {
   const handoff = await window.webContents.executeJavaScript(`({
     summary: document.getElementById('utmostParagraphSummary').textContent,
     badges: Array.from(document.querySelectorAll('#utmostAssignments .reader-ordinal'), el => el.textContent),
-    labels: Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.textContent),
+    labels: Array.from(document.querySelectorAll('#utmostAssignments .assignment-card > span'), el => el.firstChild.textContent),
     book: $('utmostServiceTitle').textContent, unitHidden: $('readingUnit').hidden,
     cards: $('utmostAssignments').textContent
   })`);
@@ -190,7 +191,7 @@ async function run() {
   assert.deepEqual(handoff.labels, ['第 1 段上半','第 1 段下半至第 2 段']);
   assert.equal(handoff.book, '《竭誠獻上》');
   assert.ok(handoff.unitHidden);
-  assert.doesNotMatch(handoff.cards, /甲|乙|短句|讀到/);
+  assert.match(handoff.cards, /甲.*看全文.*乙.*看全文.*短句/s);
   const refreshBaseline = { refreshCount, scriptureCurrentCount, utmostTodayCount };
   await window.webContents.executeJavaScript(`document.getElementById('refreshButton').click()`);
   await new Promise((resolve) => setTimeout(resolve, 150));
@@ -314,9 +315,9 @@ async function run() {
       $('hostSize').value = scale;
       $('hostSize').dispatchEvent(new Event('change'));
       const bounds = document.createRange();
-      bounds.selectNodeContents(card.querySelector('.reader-scope'));
+      bounds.selectNodeContents(card.querySelector('.reader-scope').firstChild);
       return {
-        width: innerWidth, text: card.firstChild.textContent,
+        width: innerWidth, text: card.firstChild.firstChild.textContent,
         rows: bounds.getClientRects().length, gap: rect('.clear-assignment').left - bounds.getBoundingClientRect().right
       };
     });

@@ -1449,23 +1449,17 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
 }
 .manual-sheet .utmost-verse-text { padding: .45cqh .85cqh; font-size: 1.88cqh; }
 .manual-sheet .utmost-body { font-family: 'Manual-Latin', var(--utmost-body-font); }
-.manual-sheet .scripture-reader {
-  color: #084e50;
-  font-size: 2.04cqh;
-  line-height: 1.35;
-  gap: 0;
-  margin: 0 0 .85cqh;
-  padding: 0;
+.manual-sheet .utmost-paragraph { text-indent: 2em; padding-left: 0; }
+.manual-sheet .utmost-paragraph::before {
+  content: attr(data-paragraph); display: block; position: static;
+  font-size: 1.85cqh; line-height: 1.45; margin-bottom: .6cqh;
+  color: var(--muted); text-indent: 0;
 }
-.manual-sheet .scripture-reader::after { content: none; }
-.manual-sheet .utmost-paragraph::before { content: none; }
-.manual-sheet .utmost-paragraph + .scripture-reader { margin-top: 1.1cqh; }
-.manual-sheet .utmost-paragraph { text-indent: 2em; padding-left: 3.2cqh; }
-.manual-sheet .utmost-paragraph::before { text-indent: 0; color: var(--material-accent); }
+.manual-sheet .reading-start::before { color: #084e50; }
+.manual-sheet .utmost-paragraph + .utmost-paragraph { padding-top: 1.35cqh; margin-top: 1.35cqh; }
 .manual-sheet .utmost-paragraph.is-continuation { text-indent: 0; }
-.manual-sheet .utmost-paragraph.is-continuation::before { content: attr(data-number) "續"; font-size: 1.42cqh; }
 .manual-sheet .utmost-paragraph.manual-stanza {
-  padding-left: calc(3.2cqh + 2em);
+  padding-left: 2em;
   text-indent: 0;
   white-space: pre-line;
 }

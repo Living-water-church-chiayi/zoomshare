@@ -286,7 +286,6 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .service-choice button:hover { background: var(--paper); }
 .service-choice button[aria-pressed=true] { color: #fff; background: var(--primary); }
 .host-tools.host-actions { font-size: var(--body); margin-block: 12px 6px; }
-#joinedReaders:not(:empty) { color: var(--primary); font-size: var(--body); font-weight: 700; margin-bottom: 7px; overflow-wrap: anywhere; }
 #joinPick[aria-pressed=true] { border-color: var(--primary); }
 @media (max-width: 360px) {
   .host-tools button { padding-inline: 7px; }
@@ -324,6 +323,54 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .today-sharing { padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .today-sharing > span, .today-sharing > small { font-size: var(--body); }
 #orderSummary:not(:empty) { padding-block: 10px; }
+/* Reading follows the article from top to bottom. The roster stays within reach. */
+.reading-live .stage-reader:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.reading-live #stageChoices[hidden], .reading-live #stageNext[hidden] { display: none; }
+.reading-live #stageFinish { margin: 0; flex: none; font-weight: 600; border-color: var(--line); color: var(--primary); background: var(--paper); }
+.reading-live #stagePage { font-weight: 600; }
+.article-focus { display: flex; flex-direction: column; }
+.article-focus .meeting-details { order: 1; margin-block: 16px; }
+.article-focus .meeting-details ~ :is(.display-options, .roster-overview, #rosterErrors, footer) { order: 2; }
+.article-focus #utmostGroup { display: flex; flex-direction: column; }
+.article-focus .today-sharing { order: 1; margin: 18px 0 0; }
+.article-focus #readingUnit, .article-focus .reading-card:has(.clear-assignment) .assignment-amount { display: none; }
+.article-focus .host-tools.host-actions { margin-block: 6px 14px; }
+.article-focus #serviceProgress { max-width: 100%; overflow-wrap: anywhere; }
+.article-focus .reading-card:not(.active) .reading-pick { background: transparent; }
+.article-focus .reading-card:not(.active) .reading-pick:hover { background: var(--primary-soft); color: var(--primary); }
+.article-focus #pickHint:not(:empty) { margin-bottom: 12px; }
+.console-view:has(#showUtmost[aria-pressed=true]) #orderSummary { display: none; }
+#utmostAssignments:has(.reading-card) { grid-template-columns: minmax(0,1fr); gap: 14px; }
+.assignment-card.reading-card {
+  grid-template-columns: minmax(0,1fr) auto auto; align-items: center; align-content: start;
+  padding: 11px 14px 15px; gap: 7px 10px; font-size: var(--body); cursor: pointer;
+}
+.reading-card.active:not(.offline) { background: var(--paper); }
+.reading-card > .reader-scope, .reading-card:has(.clear-assignment) > .reader-scope {
+  display: flex; flex-wrap: wrap; align-items: baseline; padding: 0; gap: 2px 9px; color: var(--primary); font-weight: 700;
+}
+.reading-card .assignment-amount { margin: 0; font-weight: 500; }
+.reading-card > .clear-assignment { position: static; min-height: 32px; padding-inline: 0; color: var(--muted); }
+.reading-pick { grid-column: 2; min-height: 34px; padding: 3px 8px; border: 0; border-radius: 8px; background: var(--primary-soft); color: var(--primary); font: inherit; }
+.reading-pick strong { font-weight: 650; }
+.reading-pick:hover, .reading-pick[aria-pressed=true] { background: var(--primary); color: white; }
+.reading-card.offline .reading-pick { color: var(--red); background: var(--red-soft); }
+.reading-card > small, .reading-card > .replace-reader, .reading-text, .reading-handoff { grid-column: 1/-1; }
+.reading-text p { margin: 0; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-line; text-wrap: pretty; }
+.reading-text p + p { margin-top: 1em; border-top: 1px solid var(--line); padding-top: 1em; }
+.reading-text b { color: var(--muted); font-size: var(--note); display: block; margin-bottom: 3px; }
+.expand-paragraph { display: block; min-height: 32px; border: none; background: transparent; padding: 2px 0; color: var(--primary); font-weight: 650; }
+.expand-paragraph:hover { text-decoration: underline; }
+.reading-handoff { margin-top: 4px; color: var(--primary); font-weight: 650; line-height: 1.6; }
+.reading-card[aria-current=step] { box-shadow: inset 4px 0 var(--primary); }
+#utmostGroup .eligible-group { margin-top: 20px; }
+#utmostGroup .eligible-group h3 { flex-wrap: wrap; line-height: 1.5; }
+#utmostGroup .eligible-list { row-gap: 10px; }
+@media (max-width: 360px) {
+  .assignment-card.reading-card { gap: 6px; padding-inline: 12px; }
+  .reading-card .reader-scope { min-width: 4.6em; }
+  .reading-card .reading-pick { max-width: 7em; overflow-wrap: anywhere; }
+}
 .display-options { justify-content: space-between; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
 .display-options label { display: flex; gap: 6px; align-items: center; font-size: var(--body); }
 .display-options select { font: inherit; background: var(--paper); color: var(--ink); padding: 5px; border: 1px solid var(--line); border-radius: 8px; min-height: 34px; }
