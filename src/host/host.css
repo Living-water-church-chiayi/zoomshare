@@ -333,7 +333,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .article-focus .meeting-details ~ :is(.display-options, .roster-overview, #rosterErrors, footer) { order: 2; }
 .article-focus #utmostGroup { display: flex; flex-direction: column; }
 .article-focus .today-sharing { order: 1; margin: 18px 0 0; }
-.article-focus #readingUnit, .article-focus .reading-card:has(.clear-assignment) .assignment-amount { display: none; }
+.article-focus #readingUnit { display: none; }
 .article-focus .host-tools.host-actions { margin-block: 6px 14px; }
 .article-focus #serviceProgress { max-width: 100%; overflow-wrap: anywhere; }
 .article-focus .reading-card:not(.active) .reading-pick { background: transparent; }
@@ -343,7 +343,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 #utmostAssignments:has(.reading-card) { grid-template-columns: minmax(0,1fr); gap: 14px; }
 .assignment-card.reading-card {
   grid-template-columns: minmax(0,1fr) auto auto; align-items: center; align-content: start;
-  padding: 11px 14px 15px; gap: 7px 10px; font-size: var(--body); cursor: pointer;
+  min-height: 0; padding: 11px 14px; gap: 7px 10px; font-size: var(--body); cursor: pointer;
 }
 .reading-card.active:not(.offline) { background: var(--paper); }
 .reading-card > .reader-scope, .reading-card:has(.clear-assignment) > .reader-scope {
@@ -355,12 +355,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .reading-pick strong { font-weight: 650; }
 .reading-pick:hover, .reading-pick[aria-pressed=true] { background: var(--primary); color: white; }
 .reading-card.offline .reading-pick { color: var(--red); background: var(--red-soft); }
-.reading-card > small, .reading-card > .replace-reader, .reading-text, .reading-handoff { grid-column: 1/-1; }
-.reading-text p { margin: 0; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-line; text-wrap: pretty; }
-.reading-text p + p { margin-top: 1em; border-top: 1px solid var(--line); padding-top: 1em; }
-.reading-text b { color: var(--muted); font-size: var(--note); display: block; margin-bottom: 3px; }
-.expand-paragraph { display: block; min-height: 32px; border: none; background: transparent; padding: 2px 0; color: var(--primary); font-weight: 650; }
-.expand-paragraph:hover { text-decoration: underline; }
+.reading-card > small, .reading-card > .replace-reader, .reading-handoff { grid-column: 1/-1; }
 .reading-handoff { margin-top: 4px; color: var(--primary); font-weight: 650; line-height: 1.6; }
 .reading-card[aria-current=step] { box-shadow: inset 4px 0 var(--primary); }
 #utmostGroup .eligible-group { margin-top: 20px; }

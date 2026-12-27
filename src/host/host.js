@@ -11,7 +11,6 @@ let selected = { scripture: [], utmost: [] };
 let activeSlots = { scripture: 0, utmost: 0 };
 let currentScriptureSegments = [];
 let currentUtmostSegments = utmostParagraphSegments('', 4);
-const expandedParagraphs = new Set();
 let materialName = '竭誠獻上';
 let materialError = '';
 let currentScriptureConfig = null;
@@ -62,7 +61,6 @@ function taipeiDateKey(now = new Date()) {
 
 function resetDailyAssignments() {
   clearEdits();
-  expandedParagraphs.clear();
   selected = { scripture: [], utmost: [] };
   activeSlots = { scripture: 0, utmost: 0 };
   assignmentsHydrated = false;
@@ -243,51 +241,6 @@ function renderTodaySharing(state) {
     : '';
 }
 
-function appendReadingText(card, segment, index) {
-  const body = document.createElement('div');
-  body.className = 'reading-text';
-  segment.texts.forEach((text, offset) => {
-    const paragraph = document.createElement('p');
-    if (segment.texts.length > 1) {
-      const label = document.createElement('b');
-      const half = offset === 0 && segment.startsBelow ? '下半'
-        : offset === segment.texts.length - 1 && segment.endsAbove ? '上半' : '';
-      label.textContent = `第 ${segment.startParagraph + offset} 段${half}`;
-      paragraph.append(label);
-    }
-    const content = document.createElement('span');
-    content.id = `reading-${index}-${offset}`;
-    content.textContent = text;
-    paragraph.append(content);
-    const chars = Array.from(text);
-    if (chars.length > 68) {
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'expand-paragraph';
-      more.setAttribute('aria-controls', content.id);
-      const update = () => {
-        const expanded = expandedParagraphs.has(content.id);
-        content.textContent = expanded ? text : chars.slice(0, 22).join('') + '……' + chars.slice(-16).join('');
-        more.textContent = expanded ? '收合' : '看全文';
-        more.setAttribute('aria-expanded', String(expanded));
-      };
-      more.onclick = event => {
-        event.stopPropagation();
-        if (expandedParagraphs.has(content.id)) expandedParagraphs.delete(content.id);
-        else expandedParagraphs.add(content.id);
-        update();
-        if (more.getBoundingClientRect().top < document.querySelector('.host-clock-bar').offsetHeight) {
-          paragraph.scrollIntoView({ block: 'start' });
-        }
-      };
-      update();
-      paragraph.append(more);
-    }
-    body.append(paragraph);
-  });
-  card.append(body);
-}
-
 function renderAssignmentCards(kind, segments, derived) {
   const container = $(kind === 'scripture' ? 'scriptureAssignments' : 'utmostAssignments');
   container.replaceChildren();
@@ -305,7 +258,8 @@ function renderAssignmentCards(kind, segments, derived) {
     card.dataset.kind = kind;
     card.dataset.index = String(index);
     const active = joining ? !!pending && index >= pending.index && index <= pending.last : activeSlots[kind] === index;
-    const trigger = segment.texts ? document.createElement('button') : card;
+    const reading = kind === 'utmost' && segment.active;
+    const trigger = reading ? document.createElement('button') : card;
     trigger.tabIndex = 0;
     trigger.setAttribute('role', 'button');
     trigger.setAttribute('aria-pressed', String(active));
@@ -346,9 +300,9 @@ function renderAssignmentCards(kind, segments, derived) {
     name.textContent = member ? member.name : !active ? '待安排' : joining ? '已選取' : '請選同工';
     const details = document.createElement('small');
     if (member && !online) details.textContent = '已離線，重新加入後會自動恢復';
-    else if (member && !segment.texts) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
+    else if (member && !reading) details.textContent = `本週已讀 ${assignmentStats(memberId).totalCount} 次`;
     else details.textContent = '';
-    if (segment.texts) {
+    if (reading) {
       card.classList.add('reading-card');
       trigger.type = 'button';
       trigger.className = 'reading-pick';
@@ -360,7 +314,7 @@ function renderAssignmentCards(kind, segments, derived) {
       const amount = document.createElement('span');
       amount.className = 'assignment-amount';
       amount.textContent = `${segment.characters} 字`;
-      if (segment.texts) range.append(amount);
+      if (reading) range.append(amount);
       else name.appendChild(amount);
     }
     card.appendChild(details);
@@ -375,7 +329,6 @@ function renderAssignmentCards(kind, segments, derived) {
       clear.setAttribute('aria-label', `清除${segment.label}的安排：${member.name}`);
       card.appendChild(clear);
     }
-    if (segment.texts) appendReadingText(card, segment, index);
     container.appendChild(card);
   });
 }
@@ -727,7 +680,6 @@ function applyMaterial(result) {
     : materialName === '竭誠獻上' ? utmostReadingSegments(body) : utmostParagraphSegments(body);
   if (previousMaterial !== materialName || next.some((part, i) => part.label !== currentUtmostSegments[i]?.label)) {
     clearEdits();
-    expandedParagraphs.clear();
   }
   currentUtmostSegments = next;
   materialError = result?.error ? (result.stale ? '沿用本日內容。' : '') + result.error : '';

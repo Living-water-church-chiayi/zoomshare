@@ -163,8 +163,7 @@ async function run() {
     ['utmostServiceTitle','readingUnit','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
   `);
   assert.deepEqual(manualLabels, ['《嚴肅會禱告手冊》','下冊第15天、下冊第16天','今日分享','共 5 段・最多 4 人']);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#utmostAssignments .reading-text p span')].map(node=>node.textContent)`),
-    ['甲','乙','丙\n同段第二行','丁','戊']);
+  assert.doesNotMatch(await evaluate("$('utmostAssignments').textContent"), /甲|乙|丙|丁|戊|同段第二行|看全文/);
   assert.equal(await evaluate("document.querySelectorAll('.console-header svg, input[type=search]').length"), 0);
   assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
   assert.deepEqual(await window.webContents.executeJavaScript(
@@ -191,7 +190,7 @@ async function run() {
   assert.deepEqual(handoff.labels, ['第 1 段上半','第 1 段下半至第 2 段']);
   assert.equal(handoff.book, '《竭誠獻上》');
   assert.ok(handoff.unitHidden);
-  assert.match(handoff.cards, /甲.*看全文.*乙.*看全文.*短句/s);
+  assert.doesNotMatch(handoff.cards, /甲|乙|短句|看全文/);
   const refreshBaseline = { refreshCount, scriptureCurrentCount, utmostTodayCount };
   await window.webContents.executeJavaScript(`document.getElementById('refreshButton').click()`);
   await new Promise((resolve) => setTimeout(resolve, 150));

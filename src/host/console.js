@@ -276,7 +276,7 @@ function renderConsole(derived) {
     after = stage.page === stage.pages ? '最後一頁' : '下一頁續讀';
   }
   if (onArticle) {
-    // Keep the on-page controls with their text. An assigned range may span several pages.
+    // A reader's assigned range can span multiple projection pages.
     const cards = [...$('utmostAssignments').children];
     const visible = cards.filter(card => {
       const part = currentUtmostSegments[Number(card.dataset.index)];
