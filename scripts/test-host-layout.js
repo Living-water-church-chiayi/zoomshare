@@ -303,6 +303,34 @@ async function run() {
   await window.webContents.executeJavaScript(`document.querySelector('#utmostAssignments .assignment-card').click()`);
   const utmostCandidateIds = await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('#utmostEligibleList .candidate-button'), (item) => item.dataset.memberId)`);
   assert.deepEqual(utmostCandidateIds, ['utmost']);
+  window.setContentSize(320, 700);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const fitsNarrowCard = await evaluate(`(() => {
+    $('showUtmost').click();
+    $('utmostEligibleList').firstChild.click();
+    const card = $('utmostAssignments').firstChild;
+    const rect = selector => card.querySelector(selector).getBoundingClientRect();
+    const fits = ['1', '1.12', '1.24'].map(scale => {
+      $('hostSize').value = scale;
+      $('hostSize').dispatchEvent(new Event('change'));
+      const range = rect('.reader-scope');
+      return {
+        width: innerWidth, text: card.firstChild.textContent,
+        dy: Math.abs(rect('.reader-ordinal').top - range.top), gap: rect('.clear-assignment').left - range.right
+      };
+    });
+    $('hostSize').value = '1';
+    $('hostSize').dispatchEvent(new Event('change'));
+    $('undoPick').click();
+    $('showScripture').click();
+    return fits;
+  })()`);
+  for (const item of fitsNarrowCard) {
+    assert.equal(item.width, 320);
+    assert.ok(item.dy < 7 && item.gap >= 0, `Narrow paragraph range wraps or collides with clear: ${JSON.stringify(item)}`);
+  }
+  window.setContentSize(340, 460);
+  await new Promise(resolve => setTimeout(resolve, 350));
 
   assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.host-settings')`), null, 'staff settings must not appear in the host console');
 

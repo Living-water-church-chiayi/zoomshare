@@ -316,6 +316,13 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .assignment-card > small:empty { display: none; }
 .clear-assignment { top: 2px; right: 3px; padding: 4px 5px; min-height: 30px; font-size: var(--note); color: var(--primary); }
 .clear-assignment:hover { text-decoration: underline; }
+@media (max-width: 359px) {
+  .assignment-card { padding-inline: 6px; }
+  .assignment-card:has(.clear-assignment) > span { padding-right: 30px; }
+  .reader-ordinal, .reader-scope { word-spacing: -.18em; }
+  .reader-ordinal { padding-inline: .25em; }
+  .clear-assignment { right: 1px; padding-inline: 3px; }
+}
 .eligible-group { margin-top: 15px; }
 .eligible-group h3 { align-items: center; }
 .eligible-group h3 > span { flex: none; }

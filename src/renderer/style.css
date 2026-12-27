@@ -169,6 +169,12 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 }
 .title2 { font-size: 5.6cqw; margin-top: .7cqh; }
 .title3 { font-size: 4.6cqw; margin-top: .7cqh; }
+/* Keep the photograph's verse across the top and its subject at right clear. */
+.canvas:not(.no-background) .overlay-top { top: 23.5cqh; }
+.canvas:not(.no-background) .title1 { font-size: 4.9cqw; }
+.canvas:not(.no-background) .title2 { font-size: 4.05cqw; }
+.canvas:not(.no-background) .title3 { font-size: 3.5cqw; }
+.canvas:not(.no-background) .date { border-radius: .19em; }
 .scripture-label {
   font-family: var(--ui);
   font-size: 2.2cqw;
@@ -980,7 +986,7 @@ body:has(#worshipLayer:not(.hidden), #flowScreen:not(.hidden)) #coverUpdate { di
 @media (max-height: 530px) {
   #coverUpdate:not([hidden]) { top: 3px; font-size: 12px; padding-block: 3px; gap: 5px; }
   #coverUpdate button { padding: 5px 7px; }
-  body:has(#coverUpdate:not([hidden])):not(:has(#settingsPanel:not(.hidden))) .overlay-top { top: max(10cqh, 40px); }
+  body:has(#coverUpdate:not([hidden])):not(:has(#settingsPanel:not(.hidden))) .no-background .overlay-top { top: max(10cqh, 40px); }
 }
 
 .toolbar {

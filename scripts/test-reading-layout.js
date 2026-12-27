@@ -635,6 +635,8 @@ function coverMeasurementScript() {
     const toolbar = document.getElementById('toolbar');
     toolbar.style.transition = 'none';
     toolbar.classList.add('show');
+    document.getElementById('dateText').textContent = '12/29';
+    document.getElementById('title1').textContent = '靈修班即將開始';
     const scriptureLabel = document.getElementById('scriptureLabel');
     scriptureLabel.textContent = '本日經文：';
     const reading = document.getElementById('readingLines');
@@ -688,6 +690,13 @@ function coverMeasurementScript() {
     settings.classList.add('hidden');
     settingsBackdrop.classList.add('hidden');
     const withBackground = {
+      // Measure only glyph runs: the flex column itself spans the full canvas.
+      titleBounds: ['dateText', 'title1', 'title2', 'title3'].map(id => {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById(id));
+        const { top, right } = range.getBoundingClientRect();
+        return { top, right };
+      }),
       gap: bottom.top - top.bottom,
       topBottom: top.bottom,
       cardTop: bottom.top,
@@ -741,6 +750,10 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   const label = `cover at ${expectedViewport.width}x${expectedViewport.height}`;
   assert.deepEqual(metrics.viewport, expectedViewport, `${label}: unexpected viewport`);
   const visual = metrics.withBackground;
+  for (const rect of visual.titleBounds) {
+    assert.ok(rect.top >= expectedViewport.height * .2, `${label}: title covers the photo's top inscription`);
+    assert.ok(rect.right <= expectedViewport.width * .56, `${label}: title reaches the photo's subject`);
+  }
   assert.ok(visual.titleStrokeWidth >= 0.5 && visual.titleStrokeWidth <= 1.1, `${label}: title outline is not thin`);
   assert.equal(visual.dateStrokeWidth, 0, `${label}: orange date badge must stay unoutlined`);
   assert.equal(metrics.withoutBackgroundStroke, 0, `${label}: plain-paper cover must not retain an outline`);
