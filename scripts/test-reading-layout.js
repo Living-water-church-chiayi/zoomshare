@@ -658,7 +658,7 @@ function coverMeasurementScript() {
     const toolbarButtons = Array.from(toolbar.querySelectorAll('button:not(.hidden)'));
     const toolbarButtonRects = toolbarButtons.map((button) => {
       const rect = button.getBoundingClientRect();
-      return { id: button.id, top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
+      return { id: button.id, fontSize: parseFloat(getComputedStyle(button).fontSize), top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
     });
     const toolbarMetrics = {
       rect: { top: toolbarRect.top, right: toolbarRect.right, bottom: toolbarRect.bottom, left: toolbarRect.left },
@@ -786,6 +786,10 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   const firstButton = toolbar.buttonRects[0];
   const closeButton = toolbar.buttonRects.find((rect) => rect.id === 'btnClose');
   assert.ok(firstButton && closeButton, `${label}: toolbar buttons are missing`);
+  for (const button of toolbar.buttonRects) {
+    const minimum = ['btnMin', 'btnClose'].includes(button.id) ? 15 : 11;
+    assert.ok(button.fontSize >= minimum, `${label}: ${button.id} is only ${button.fontSize}px`);
+  }
   assert.ok(Math.abs(firstButton.top - closeButton.top) <= 1, `${label}: close button wrapped onto another row`);
   assert.ok(toolbar.rect.left >= -1 && toolbar.rect.right <= expectedViewport.width + 1, `${label}: toolbar crosses the viewport edge`);
   assert.ok(toolbar.scrollWidth <= toolbar.clientWidth + 1, `${label}: toolbar content overflows its pill`);

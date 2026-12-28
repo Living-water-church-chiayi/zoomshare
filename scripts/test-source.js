@@ -364,7 +364,7 @@ assert.match(
 );
 assert.match(
   css,
-  /\.toolbar button[\s\S]*?font-size:\s*max\(8px, calc\(12px \* var\(--toolbar-display-scale, 1\)\)\)[\s\S]*?min-height:\s*max\(28px, calc\(42px \* var\(--toolbar-display-scale, 1\)\)\)/,
+  /\.toolbar button[\s\S]*?font-size:\s*max\(11px, calc\(13px \* var\(--toolbar-display-scale, 1\)\)\)[\s\S]*?min-height:\s*max\(28px, calc\(42px \* var\(--toolbar-display-scale, 1\)\)\)/,
   'cover toolbar controls must scale their actual layout size with the app chrome'
 );
 assert.match(css, /\.toolbar\s*\{[\s\S]*?flex-wrap:\s*nowrap;[\s\S]*?width:\s*max-content;/, 'cover toolbar must stay on one row at the minimum window size');

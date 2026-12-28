@@ -198,7 +198,17 @@ async function run() {
   await js("$('songConfirm').click()");
   await until("$('songStatus').textContent.includes('已儲存')");
   assert.ok((await js("$('songList').textContent")).includes('常用 1 週'));
+  const songRows = await js(`Array.from($('songList').querySelectorAll(':scope > div'), row => {
+    const label = row.querySelector('small');
+    const title = row.querySelector('span');
+    return [label.textContent, title.textContent, title.getBoundingClientRect().left,
+      label.getBoundingClientRect().right <= title.getBoundingClientRect().left];
+  })`);
+  assert.ok(songRows.some(([label, title]) => label === '本週' && title && title !== '尚無紀錄'));
+  assert.ok(songRows.some(([label, title]) => label === '上週' && title === '尚無紀錄'));
+  assert.ok(songRows.every(([, , left, fits]) => fits && left === songRows[0][2]), 'song titles must align after the date column');
   if (process.env.SESSION_PREVIEW) {
+    await js("$('songList').scrollIntoView({ block: 'center' })");
     await wait(350);
     fs.writeFileSync(process.env.SESSION_PREVIEW, (await wc.capturePage()).toPNG());
   }

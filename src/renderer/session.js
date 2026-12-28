@@ -368,10 +368,12 @@ function setupSongHistory() {
       list.replaceChildren();
       function row(label, song) {
         const line = document.createElement('div');
+        const when = document.createElement('small');
+        when.textContent = label;
         const text = document.createElement('span');
         const title = song ? (song.title || `youtu.be/${song.id}`) : '尚無紀錄';
-        text.textContent = label + '　' + title;
-        line.append(text);
+        text.textContent = title;
+        line.append(when, text);
         if (song) {
           const use = document.createElement('button');
           use.textContent = '套用';

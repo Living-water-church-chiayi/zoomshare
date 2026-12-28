@@ -1012,8 +1012,8 @@ body:has(#worshipLayer:not(.hidden), #flowScreen:not(.hidden)) #coverUpdate { di
 .toolbar button {
   flex: 0 0 auto;
   font-family: var(--ui);
-  font-size: max(8px, calc(12px * var(--toolbar-display-scale, 1)));
-  font-weight: 900;
+  font-size: max(11px, calc(13px * var(--toolbar-display-scale, 1)));
+  font-weight: 700;
   color: var(--ink);
   background: transparent;
   border: 0;
@@ -1071,6 +1071,7 @@ body:has(#worshipLayer:not(.hidden), #flowScreen:not(.hidden)) #coverUpdate { di
   padding-left: 0;
   padding-right: 0;
 }
+#btnMin, #btnClose { font-size: max(15px, calc(19px * var(--toolbar-display-scale, 1))); font-weight: 500; }
 .toolbar .switch-btn {
   min-width: max(88px, calc(128px * var(--toolbar-display-scale, 1)));
   justify-content: space-between;
@@ -1484,9 +1485,9 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
 .short-actions button { flex: 1; min-height: 34px; }
 #songs > summary::after { content: '＋'; }
 #songs[open] > summary::after { content: '－'; }
-#songList > div { display: flex; align-items: center; gap: 8px; justify-content: space-between; border-bottom: 1px solid #86708333; padding-block: 6px; font-size: 13px; }
-#songList span { overflow-wrap: anywhere; }
-#songList button { flex: none; }
+#songList > div { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; border-bottom: 1px solid var(--settings-line); padding-block: 6px; font-size: var(--caption); }
+#songList small { color: var(--settings-muted); font-size: inherit; font-variant-numeric: tabular-nums; }
+#songList span { color: var(--ink); overflow-wrap: anywhere; }
 #songStatus { margin-bottom: 10px; }
 #preparationTime { width: auto; margin-left: auto; font-variant-numeric: tabular-nums; }
 .trial-controls button { color: #fff; border-color: #ffffff70; white-space: nowrap; }

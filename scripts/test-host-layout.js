@@ -237,6 +237,16 @@ async function run() {
   assert.ok(compact.headingFontSize < initial.headingFontSize, 'compact host heading did not scale down');
   assert.ok(compact.assignmentCardHeight < initial.assignmentCardHeight, 'compact host cards did not scale down');
   assert.ok(compact.bodyScrollWidth <= compact.bodyClientWidth, 'compact host console overflows horizontally');
+  // Short layouts hide the clock caption at 0px, leaving its time element visible.
+  const smallText = await evaluate(`Array.from(document.querySelectorAll('#consoleView *'))
+    .filter(el => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1 &&
+      [...el.childNodes].some(node => node.nodeType === 3 && node.data.trim()))
+    .filter(el => {
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      return size > 0 && size < 11;
+    })
+    .map(el => el.id || el.className || el.tagName)`);
+  assert.deepEqual(smallText, [], 'visible compact host text must be at least 11px');
 
   await window.webContents.executeJavaScript(`document.getElementById('openRosterSheetButton').click()`);
   await new Promise((resolve) => setTimeout(resolve, 50));
