@@ -188,7 +188,21 @@
       if (cut) parts.push({ number: i + 1, text: text.slice(0, cut), lower: false });
       parts.push({ number: i + 1, text: text.slice(cut), lower: !!cut });
     });
-    const sizes = usePair ? pair : balancedSizes(parts.map(p => readingLength(p.text)), Math.min(target, parts.length), parts.map(p => p.lower));
+    const weights = parts.map(p => readingLength(p.text));
+    const splitStarts = parts.map(p => p.lower);
+    let sizes = usePair ? pair : balancedSizes(weights, Math.min(target, parts.length), splitStarts);
+    // A brief closing sentence should not require its own reader. Rebalance
+    // adjacent passages until each turn reaches 60% of the average share.
+    while (sizes.length > 1) {
+      const minimum = total * 0.6 / sizes.length;
+      let offset = 0;
+      if (sizes.every(size => {
+        const start = offset;
+        offset += size;
+        return weights.slice(start, offset).reduce((sum, n) => sum + n, 0) >= minimum;
+      })) break;
+      sizes = balancedSizes(weights, sizes.length - 1, splitStarts);
+    }
     const slots = utmostParagraphSegments('');
     let cursor = 0;
     sizes.forEach((size, index) => {
@@ -275,7 +289,7 @@
       : startsBelow || endsAbove ? `第 ${startParagraph} 段${startsBelow ? '下半' : ''}至第 ${endParagraph} 段${endsAbove ? '上半' : ''}`
       : `第 ${startParagraph}–${endParagraph} 段`;
     const characters = segments.slice(index, last + 1).reduce((sum, part) => sum + part.characters, 0);
-    return { index, last, startParagraph, endParagraph, label, characters };
+    return { index, last, startParagraph, endParagraph, startsBelow, endsAbove, label, characters };
   }
 
   function readingRuns(segments, joins = []) {

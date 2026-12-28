@@ -60,6 +60,8 @@ test('Utmost prefers two whole reading ranges when each covers 45–55 percent',
   assert.equal(plan([20,25,55]).length, 2);
   assert.equal(plan([55,20,25]).length, 2);
   assert.equal(plan([100,100,100]).length, 3);
+  assert.deepEqual(plan([46,51,42,16]).map(s => [s.label,s.characters]),
+    [['第 1 段',46],['第 2 段',51],['第 3–4 段',58]]);
   assert.equal(manualParagraphSegments('甲\n\n乙\n\n丙\n\n丁').filter(r => r.active).length, 4);
 });
 

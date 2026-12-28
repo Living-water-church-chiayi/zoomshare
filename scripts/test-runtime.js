@@ -1965,8 +1965,8 @@ test('reveals the cover toolbar only near the bottom and keeps it while hovered'
   assert.equal(revealCalls, 2, 'hovering the visible toolbar should keep it active');
 });
 
-test('keeps the cover toolbar visible while hovered and otherwise hides it after one second', () => {
-  const runScenario = (hovered) => {
+test('pins the cover toolbar by default and respects hover when auto-hide is enabled', () => {
+  const runScenario = (hovered, pinToolbar) => {
     const visible = new Set();
     let timer = null;
     let delay = null;
@@ -1986,6 +1986,7 @@ test('keeps the cover toolbar visible while hovered and otherwise hides it after
       $: (id) => elements[id],
       worshipActive: false,
       mainToolbarHovered: hovered,
+      cfg: { pinToolbar },
       worshipControlsHovered: false,
       hideTimer: null,
       MAIN_TOOLBAR_HIDE_MS: 1000,
@@ -2004,8 +2005,9 @@ test('keeps the cover toolbar visible while hovered and otherwise hides it after
     return { delay, toolbarVisible: visible.has('toolbar:show') };
   };
 
-  assert.deepEqual(runScenario(true), { delay: 1000, toolbarVisible: true });
-  assert.deepEqual(runScenario(false), { delay: 1000, toolbarVisible: false });
+  assert.deepEqual(runScenario(false), { delay: 1000, toolbarVisible: true });
+  assert.deepEqual(runScenario(true, false), { delay: 1000, toolbarVisible: true });
+  assert.deepEqual(runScenario(false, false), { delay: 1000, toolbarVisible: false });
 });
 
 test('keeps only the song name when YouTube metadata identifies artist, album or format labels', async () => {
@@ -3072,7 +3074,7 @@ test('scales the fixed reading canvas without changing its logical dimensions', 
 
   assert.equal(updateFlowDisplayScale(), 1.5);
   assert.equal(rootProperties.get('--toolbar-display-scale'), '0.500000');
-  assert.equal(rootProperties.get('--settings-display-scale'), '0.720000');
+  assert.equal(rootProperties.get('--settings-panel-scale'), (608 * .96 / 1060).toFixed(6));
   assert.equal(properties.get('--flow-display-scale'), '1.500000');
   assert.equal(properties.get('--flow-control-min-size'), '29.333px');
   assert.equal(properties.get('--flow-icon-min-size'), '12.667px');
@@ -4345,6 +4347,8 @@ test('migrates the active legacy worship source and title without reviving the r
     worshipTitleUrl: 'https://youtu.be/old1111', worshipTitle: '舊的歌名',
     customWorshipPresets: [{ title: '今天的歌名', url: 'https://youtu.be/current1111' }] });
   assert.equal(saved.worshipUrl, 'https://youtu.be/current1111');
+  assert.equal(saved.pinToolbar, true);
+  assert.equal(functions.sanitizeConfig({ ...saved, pinToolbar: false }).pinToolbar, false);
   assert.equal(saved.worshipTitle, '今天的歌名');
   assert.equal(saved.worshipTitleUrl, saved.worshipUrl);
   assert.equal(saved.worshipStartSeconds, 0);

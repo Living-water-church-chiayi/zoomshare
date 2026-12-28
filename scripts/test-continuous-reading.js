@@ -185,7 +185,7 @@ async function run() {
   const aaa = ['u0','u0','u0'];
   await pick(0); await stats(aaa);
   await reopen(aaa); await stats(aaa);
-  assert.equal(await host.js(`$('utmostParagraphSummary').textContent`), '共 3 段・已排 1 人');
+  assert.equal(await host.js(`$('utmostParagraphSummary')`), null);
   await checkPicker();
   await host.capture('reopened');
   await project();
@@ -195,7 +195,7 @@ async function run() {
   await part(2); await pick(1); await stats(['u0','u1','u0']);
   await part(1);
   await checkNames(1, '林平安');
-  assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 2);
+  assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 0);
   await showArticle('split',400,840,'1'); await screen.capture('split-screen');
   await part(2);
   await checkNames(2, '王小明');
@@ -206,7 +206,7 @@ async function run() {
   assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 0);
   assert.deepEqual(await screen.js(`[...document.querySelectorAll('.utmost-paragraph')].map(p=>p.textContent)`), paragraphs);
   await host.capture('undo'); await screen.capture('undo-screen');
-  console.log('PASS three selected slots, disk reload, new service/client/host, A-B-A, both handoffs and undo');
+  console.log('PASS three selected slots, disk reload, new service/client/host, natural paragraph breaks and undo');
 
   screen.win.destroy(); screen = null; stage = null;
   await manager.saveAssignments({date,scripture:[],utmost:[]});
@@ -289,28 +289,14 @@ async function run() {
   await reopen();
   await part(1); await pick(0); await part(2); await pick(1);
   await project();
-  assert.ok(stage.pages > 2);
-  assert.deepEqual(await screen.js(`flowPages.map(p=>p.paragraphs.join('')).join('')`), material.body);
-  await checkContinuation();
-  let handoffs = 0;
-  for (let i = 1; i <= stage.pages; i++) {
-    if (i > 1) {
-      host.wc.sendInputEvent({type:'keyDown',keyCode:'Right'});
-      host.wc.sendInputEvent({type:'keyUp',keyCode:'Right'});
-      await host.until(`projection.page === ${i}`);
-    }
-    assert.ok(await screen.js(`!flowContentOverflows() && getComputedStyle(document.querySelector('.utmost-sheet')).transform === 'none'
-      && parseFloat(getComputedStyle(document.querySelector('.utmost-paragraph')).fontSize) >= 16`));
-    assert.deepEqual(stage.paragraphs, [1]);
-    assert.equal(await host.js(`document.querySelector('.reading-card[aria-current=step]').dataset.index`), String(handoffs));
-    if (await screen.js(`!!document.querySelector('.utmost-stop')`)) {
-      await checkNames(1, '林平安');
-      await screen.capture('long-handoff');
-      handoffs++;
-    } else if (i < stage.pages) await checkContinuation();
-  }
-  assert.equal(handoffs, 1);
-  console.log('PASS devotional spans',stage.pages,'pages at full size with one handoff inside a paragraph');
+  assert.equal(stage.pages, 1);
+  assert.equal(await screen.js(`document.querySelector('.utmost-paragraph').textContent`), material.body);
+  assert.ok(await screen.js(`document.querySelector('.utmost-paragraph').getBoundingClientRect().bottom <= $('flowContent').getBoundingClientRect().bottom + 1`));
+  assert.deepEqual(stage.paragraphs, [1]);
+  assert.equal(await screen.js(`document.querySelectorAll('.utmost-stop').length`), 1);
+  await checkNames(1, '林平安');
+  await screen.capture('long-handoff');
+  console.log('PASS single-page long devotional with one handoff inside a paragraph');
   const distinct = [...paragraphs, '願我們帶著這份平安走進人群，在需要的地方付出時間與關心。願每個人都能感受到從神而來的盼望和力量。'];
   for (const manual of [false, true]) {
     screen.win.destroy(); screen = null; stage = null;
@@ -351,8 +337,34 @@ async function run() {
     await part(3); await pick(1); await part(4); await pick(2);
     await stats(['u0','u0','u1','u2']);
     await rows('assigned-xl',400,'1.24');
+    if (!manual) {
+      const positions = await host.js(`[...$('utmostAssignments').querySelectorAll('.reading-pick')].map(button => {
+        const r = button.getBoundingClientRect();
+        return {x:r.right - 25, y:r.y + r.height / 2};
+      })`);
+      const mouse = (type, i) => host.wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type, ...positions[i], button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1
+      });
+      const original = await host.js(`[...$('utmostAssignments').querySelectorAll('.reader-scope, .assignment-amount')].map(el=>el.textContent)`);
+      for (const hold of [false, true]) {
+        await mouse('mousePressed', 1);
+        if (hold) await host.until(`!!document.querySelector('.dragged-name')`);
+        await mouse('mouseMoved', 2);
+        await host.until(`document.querySelectorAll('.swap-source').length === 2 && !!document.querySelector('.swap-target')`);
+        await mouse('mouseReleased', 2);
+        await host.until(`selected.utmost[0] === 'u1' && !document.querySelector('.dragged-name')`);
+        await manager.assignmentSaveQueue;
+        await stats(['u1','u1','u0','u2']);
+        assert.deepEqual(await host.js(`[...$('utmostAssignments').querySelectorAll('.reader-scope, .assignment-amount')].map(el=>el.textContent)`), original);
+        await host.click('#undoPick'); await stats(['u0','u0','u1','u2']);
+      }
+      await host.click('#redoPick'); await stats(['u1','u1','u0','u2']);
+      await host.click('#undoPick'); await stats(['u0','u0','u1','u2']);
+      console.log('PASS drag and long press exchange complete reading runs, preserving stops, undo and redo');
+    }
     await project();
     await part(1);
+    if (!manual) assert.deepEqual(await screen.js(`Array.from(document.querySelectorAll('.utmost-stop'), s => s.parentElement.dataset.number)`), ['2']);
     await checkNames(2, '林平安');
     assert.equal(await host.js(`$('utmostAssignments').children[0].getAttribute('aria-current')`), 'step');
     await rows('live',400,'1');

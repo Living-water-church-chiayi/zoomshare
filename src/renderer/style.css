@@ -168,22 +168,26 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 .title2 { font-size: 5.6cqw; margin-top: .7cqh; }
 .title3 { font-size: 4.6cqw; margin-top: .7cqh; }
 /* Keep the photograph's verse across the top and its subject at right clear. */
-.canvas:not(.no-background) .overlay-top { top: 26.3cqh; left: 5.6cqw; }
-.canvas:not(.no-background) .title1 { font-size: 4.9cqw; }
-.canvas:not(.no-background) .title2 { font-size: 4.05cqw; }
-.canvas:not(.no-background) .title3 { font-size: 3.5cqw; }
-.canvas:not(.no-background) .date { border-radius: .19em; }
+.canvas:not(.no-background) .overlay-top { top: 26cqh; left: 3.8cqw; }
+.canvas:not(.no-background) .title1 { display: flex; align-items: center; font-size: 6.6cqw; }
+.canvas:not(.no-background) .title2 { font-size: 5.5cqw; margin-top: .4cqh; }
+.canvas:not(.no-background) .title3 { font-size: 5.15cqw; margin-top: .4cqh; }
+.canvas:not(.no-background) .date { font-size: .78em; padding-inline: .18em; border-radius: .19em; margin-right: 1.25cqw; }
 .canvas:not(.no-background) .overlay-bottom {
-  bottom: 2.7cqh;
-  padding: 1.1cqh 1.4cqw;
+  left: 3.8cqw; bottom: 15cqh;
+  padding: .8cqh 1.35cqw;
+  line-height: 1.06;
 }
-@media (min-aspect-ratio: 3/2) {
-  .canvas:not(.no-background) .overlay-bottom { left: 8cqw; }
+.canvas:not(.no-background) .scripture-label { font-size: 2.25cqw; }
+.canvas:not(.no-background) .reading { font-size: 3.3cqw; margin-top: .25cqh; }
+/* The label belongs to the reference alone. Separate the day's devotional below it. */
+.reading > div:nth-child(2) {
+  margin-top: .35cqh;
+  padding-top: .35cqh;
+  border-top: 1px solid rgb(44 36 52 / 24%);
 }
-.canvas:not(.no-background) .reading { font-size: 2.7cqw; }
-.canvas:not(.no-background) .scripture-label { font-size: 1.9cqw; }
-body:has(.toolbar.show, .toolbar :focus-visible):has(#settingsPanel.hidden) #canvas:not(.no-background) .overlay-bottom,
-body:has(#pinToolbar:checked) .canvas:not(.no-background) .overlay-bottom { bottom: 17cqh; }
+.canvas:not(.no-background) .reading > div:not(:first-child) { font-size: .87em; }
+.canvas:not(.no-background) .reading:has(> div:nth-child(3)) { font-size: 2.5cqw; }
 .canvas.whole-photo { background: #292630; }
 .canvas.whole-photo .bg-image { background-size: contain; background-position: center; }
 .canvas.whole-photo .overlay-top { left: 7.5cqw; }
@@ -673,10 +677,8 @@ body:has(#pinToolbar:checked) .canvas:not(.no-background) .overlay-bottom { bott
   text-indent: 2em;
 }
 .utmost-stop {
-  text-decoration: underline #bf551b .12em;
-  text-underline-offset: .14em;
-  text-decoration-skip-ink: none;
-  background: linear-gradient(transparent 67%, #ffe6cc 67%);
+  border-inline-end: .18em solid #e56512;
+  margin-inline-end: .24em;
 }
 .utmost-paragraph + .utmost-paragraph {
   margin-top: calc(.54cqh * var(--utmost-scale));
@@ -1498,12 +1500,8 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
   .trial-controls button, .short-actions button, #songList button { transition: transform .15s; }
   .trial-controls button:active, .short-actions button:active { transform: scale(.97); }
 }
-@media (max-width: 660px) {
-  .trial-controls { flex-wrap: wrap; justify-content: center; gap: 2px 5px; }
-  .trial-controls button { padding: 5px; font-size: 11px; }
-}
 #songList strong { display: block; margin-top: 12px; color: var(--settings-accent); font: 600 12px/1.45 var(--ui); }
-#songList { max-height: clamp(125px, 30vh, 245px); overflow-y: auto; margin-top: 9px; padding-inline: 4px; }
+#songList { max-height: 216px; overflow-y: auto; margin-top: 9px; padding-inline: 4px; }
 #songConfirm { background-color: var(--settings-accent); color: white; }
 #songConfirm:hover { background-color: var(--primary-hover); }
 .trial-controls button, .short-actions button { touch-action: manipulation; }
@@ -1557,21 +1555,16 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
 }
 #editTrial { background: white; color: #27242b; }
 #wReturn:disabled { opacity: .6; cursor: default; }
-@media (max-width: 480px) {
-  .settings .worship-range-row { gap: 10px; }
-  .settings .worship-time-inputs { padding-inline: 4px; gap: 2px; }
-  .settings .worship-time-inputs input { min-width: 2.3em; }
-  #rangeDuration { display: block; float: none; margin-top: 4px; }
-}
 
 /* Fixed navigation, scrollable controls. */
 .settings-backdrop { background: #22192f63; backdrop-filter: blur(9px); }
 .settings {
-  --pad: clamp(14px, 2vw, 26px);
-  --gap: clamp(10px, 1.45vw, 20px);
-  --caption: clamp(13px, 1.12vw, 15px);
-  --body: clamp(14px, 1.25vw, 17px);
-  inset: 0; margin: auto; width: min(1060px, 96vw); max-width: none; height: min(720px, 94vh);
+  --pad: 26px;
+  --gap: 20px;
+  --caption: 15px;
+  --body: 17px;
+  inset: 50% auto auto 50%; margin: 0; width: 1060px; max-width: none; height: 720px;
+  transform: translate(-50%, -50%) scale(var(--settings-panel-scale, 1));
   display: grid; grid-template-columns: 18% minmax(0,1fr); grid-template-rows: auto 1fr auto;
   background: var(--wash); border-radius: 20px; border: 0;
   font-size: var(--body); font-variant-numeric: tabular-nums; transition: none;
@@ -1704,67 +1697,19 @@ fieldset > .settings-row, :is(#settingsDaily, #settingsGeneral) .settings-disclo
 #photoReset:disabled { opacity: .55; cursor: default; }
 .settings #btnPickImage { margin-top: 6px; }
 #settingsGeneral .short-actions { margin-top: 12px; }
-@media (max-width: 1130px) {
-  .day-strip button { padding-inline: 8px; gap: 4px; }
-}
-@media (max-width: 1000px), (max-height: 560px) {
-  .settings { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0,1fr); width: 100vw; height: 100vh; border-radius: 0; }
-  .settings .settings-head { grid-row: 1; min-height: 44px; padding-block: 5px; }
-  .settings .settings-tabs { grid-row: 2; flex-direction: row; padding: 5px var(--pad); }
-  .settings .settings-tabs button { flex: 1; text-align: center; min-height: 30px; padding: 4px; }
-  .settings-body { grid-row: 3; grid-column: 1; padding-block: 10px; border: 0; }
-  #dailyLink { display: none; }
-  .day-strip button { padding: 9px; }
-  .day-controls { margin-bottom: 6px; }
-}
-@media (max-width: 730px) {
-  .song-editor, #settingsDaily:not([hidden]), #settingsGeneral:not([hidden]) { grid-template-columns: minmax(0,1fr); }
-  .meeting-values { grid-template-columns: 1fr; padding: 10px 14px; gap: 6px; }
-  .meeting-values > div { display: flex; gap: 15px; padding: 0; align-items: baseline; }
-  .meeting-values dt { min-width: 5em; flex: none; }
-  .meeting-values dd { margin: 0; }
-  .meeting-values > div+div { border: 0; }
-  .settings-column { gap: 18px; }
-  .settings-column > fieldset:first-child { min-height: 0; }
-  .day-strip button { padding: 7px; }
-  .settings .day-controls label { font-size: var(--body); }
-  .settings .settings-head h2 { font-size: 17px; }
-}
-/* In a short projection window keep both the selected day and song editable
-   above the fold. Allow extra lines for validation and save failures. */
-@media (min-width: 460px) and (max-height: 420px) {
-  .settings { grid-template-columns: minmax(0,1fr) max(285px,60%) 48px; grid-template-rows: auto minmax(0,1fr); }
-  .settings .settings-head { display: contents; }
-  .settings-head > div { grid-area: 1 / 1; flex-direction: column; justify-content: center; align-items: start; gap: 0; padding: 2px 0 2px var(--pad); -webkit-app-region: drag; }
-  .settings .settings-head p { margin: 0; }
-  .settings .settings-head .close { grid-area: 1 / 3; position: static; place-self: center; transform: none; }
-  .settings .settings-tabs { grid-area: 1 / 2; align-items: center; padding: 6px 0; gap: 3px; }
-  .settings-tabs button svg { margin-right: 4px; }
-  .settings-body { grid-row: 2; grid-column: 1/-1; padding-block: 6px; }
-  .settings .song-preparation { margin-bottom: 9px; }
-  .day-strip button { padding: 6px; gap: 3px 6px; }
-  .song-heading { margin-bottom: 5px; }
-  .settings .worship-song-label, .settings #worshipUrlRow label {
-    display: grid; grid-template-columns: 5em minmax(0,1fr); align-items: center; margin-bottom: 6px;
-  }
-  .settings #inWorshipTitle, .settings #worshipUrlRow .url-row { margin-top: 0; min-width: 0; }
-  .settings #inWorshipTitle, .settings #inWorshipUrl { padding-block: 6px; }
-}
 @media (prefers-reduced-motion: reduce) { .settings, .settings *, .settings-backdrop { transition: none !important; animation: none !important; } }
 @media (prefers-reduced-transparency: reduce) { .settings-backdrop { backdrop-filter: none; background: #292638; } }
 
 /* Portrait projection keeps the original 405 × 720 measuring surface. */
-.flow-screen:is([data-step="scripture"], [data-step="utmost"]) {
-  --paper: #fffdf8; --ink: #211d32; --brand: #5d437c; --muted: #514860; --primary: #413258;
-}
-.flow-screen[data-step="scripture"] .flow-topbar { background: #392d50; color: white; }
+.flow-screen:is([data-step="scripture"], [data-step="utmost"]) { --brand: var(--primary); }
+.flow-screen[data-step="scripture"] .flow-topbar { background: var(--primary); color: white; }
 .flow-page-info { color: white; font-size: 1.95cqh; opacity: .78; }
 .flow-page-info::after { background: linear-gradient(90deg,#ffdfa4 var(--flow-page-progress),#ffffff50 var(--flow-page-progress)); }
 .flow-screen[data-step="scripture"] .flow-content { margin: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); }
 .scripture-reader { font-size: 1.9cqh; padding-block: .42cqh; }
-.scripture-reader::after, .scripture-chapter::after { background: #c6bed2; }
+.scripture-reader::after, .scripture-chapter::after { background: var(--line); }
 .scripture-verse-number { border-radius: .75cqh; box-shadow: none; font-size: 2.15cqh; }
 .scripture-verse-text { font-size: calc(3.25cqh * var(--flow-font-scale)); line-height: 1.5; }
 .devotional-sheet { --utmost-text-size: calc(2.5cqh * var(--utmost-scale)); color: var(--ink); }
 .utmost-kicker:has(.material-progress) { display: flex; align-items: baseline; gap: .6cqh; }
-.utmost-sheet:not(.material-sheet) .utmost-verse-card { background: #f2eef7; }
+.utmost-sheet:not(.material-sheet) .utmost-verse-card { background: var(--primary-soft); }

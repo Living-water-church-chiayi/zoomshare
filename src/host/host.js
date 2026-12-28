@@ -303,6 +303,11 @@ function renderAssignmentCards(kind, segments, derived) {
     card.classList.add('reading-card');
     trigger.type = 'button';
     trigger.className = 'reading-pick';
+    if (memberId && !joining && segment.active !== false) {
+      trigger.classList.add('can-swap');
+      trigger.title = '拖曳人名對調，或按 Alt 加上、下方向鍵';
+      trigger.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+    }
     const size = kind === 'scripture' ? (segment.count ? `${segment.count} 節` : '')
       : Number.isFinite(segment.characters) ? `${segment.characters} 字` : '';
     trigger.setAttribute('aria-label', [segment.label, size, name.textContent].filter(Boolean).join('，'));
@@ -522,11 +527,6 @@ function renderState(state) {
   $('meetingLabel').textContent = state.stale ? 'Zoom 舊資料' : snapshot.status === 'active' ? 'Zoom 在線' : hasMeetingSummary ? 'Zoom 已結束' : '等候 Zoom';
   const reference = scriptureReference(scriptureSource);
   $('scriptureRangeSummary').textContent = `${reference ? `${reference}・` : ''}${scriptureSegmentSummary(currentScriptureSegments)}`;
-  const paragraphCount = Math.max(0, ...currentUtmostSegments.map(item => item.endParagraph));
-  const readers = currentUtmostSegments.filter(item => item.active).length;
-  const assigned = new Set(selected.utmost.filter((id, i) => id && currentUtmostSegments[i].active));
-  const allocation = assigned.size ? `已排 ${assigned.size} 人` : `最多 ${readers} 人`;
-  $('utmostParagraphSummary').textContent = paragraphCount ? `共 ${paragraphCount} 段・${allocation}` : '保留 4 個名額';
 
   renderTodaySharing(state);
   renderAssignmentCards('scripture', currentScriptureSegments, derived);
@@ -656,7 +656,6 @@ function activateAssignment(event) {
   }
   const card = event.target.closest('.assignment-card');
   if (!card) return;
-  if (swapCard(card)) return;
   if (joinSelection && card.dataset.kind === 'utmost') return selectForReading(Number(card.dataset.index));
   $('pickHint').textContent = '';
   const index = Number(card.dataset.index);
@@ -664,7 +663,7 @@ function activateAssignment(event) {
   activeSlots[kind] = index;
   if (projection?.step === kind && slotOnPage(projection, index)) readingSlot = index;
   renderState(currentState);
-  if (event.target.closest('.reading-pick')) $(kind + 'EligibleList').firstElementChild?.scrollIntoView({block:'nearest'});
+  if (event.target.closest('.reading-pick')) $(kind + 'EligibleList').scrollIntoView({block:'nearest'});
 }
 
 function setReadingTitle(result) {

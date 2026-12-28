@@ -3,10 +3,9 @@
 let projection = null;
 let lastPage = '';
 let readingSlot = 0;
-let previousPick = null;
-let swapping = false;
-let swapFirst = null;
-let prepKey = '';
+const undoPicks = [];
+const redoPicks = [];
+let readerDrag = null;
 let serviceKind = 'scripture';
 let joinSelection = null;
 
@@ -36,7 +35,7 @@ function stopJoining() {
 }
 
 function showService(kind) {
-  if (kind !== serviceKind && swapping) $('swapPick').click();
+  if (kind !== serviceKind) cancelReaderDrag();
   if (kind !== serviceKind && joinSelection) $('joinPick').click();
   serviceKind = kind;
   for (const item of ['scripture','utmost']) {
@@ -55,40 +54,132 @@ function showService(kind) {
 
 function clearEdits() {
   stopJoining();
-  previousPick = null;
-  swapping = false;
-  swapFirst = null;
-  $('swapPick').setAttribute('aria-pressed', 'false');
+  cancelReaderDrag();
+  undoPicks.length = redoPicks.length = 0;
   $('pickHint').textContent = '';
 }
 
-function rememberPick() {
-  clearEdits();
-  previousPick = structuredClone({ selected, activeSlots });
+function pickSnapshot() {
+  return structuredClone({ selected, activeSlots, serviceKind });
 }
 
-function swapCard(card) {
-  if (!swapping) return false;
-  const kind = card.dataset.kind;
-  const i = Number(card.dataset.index);
-  if (!selected[kind][i] || (swapFirst && swapFirst.kind !== kind)) {
-    $('pickHint').textContent = '請選同一項目中已安排的兩位同工';
-    return true;
-  }
-  if (!swapFirst) {
-    swapFirst = { kind, i };
-    const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
-    $('pickHint').textContent = '已選 ' + segments[i].label + '，再點另一個分段';
-    return true;
-  }
-  const j = swapFirst.i;
-  if (i === j) return true;
-  rememberPick();
-  const values = selected[kind];
-  [values[i], values[j]] = [values[j], values[i]];
+function rememberPick() {
+  stopJoining();
+  $('pickHint').textContent = '';
+  undoPicks.push(pickSnapshot());
+  if (undoPicks.length > 100) undoPicks.shift();
+  redoPicks.length = 0;
+}
+
+function restorePick(from, to) {
+  if (!from.length || projection?.rest) return;
+  cancelReaderDrag();
+  stopJoining();
+  const entry = from.pop();
+  to.push({ ...pickSnapshot(), serviceKind: entry.serviceKind });
+  ({ selected, activeSlots } = entry);
+  $('pickHint').textContent = '';
+  showService(entry.serviceKind);
   renderState(currentState);
   saveAssignments();
-  return true;
+}
+
+function readerRange(kind, index) {
+  if (!selected[kind][index]) return null;
+  if (kind === 'scripture') return { index, last: index };
+  return readingRuns(currentUtmostSegments, readingJoins(selected.utmost))
+    .find(range => index >= range.index && index <= range.last);
+}
+
+function exchangeReaders(kind, source, target) {
+  const a = readerRange(kind, source), b = readerRange(kind, target);
+  const values = selected[kind];
+  if (!a || !b || values[source] === values[target] || joinSelection) return;
+  // Exchange the names on two complete runs, keeping the original breaks intact.
+  const next = values.slice();
+  next.fill(values[source], b.index, b.last + 1);
+  next.fill(values[target], a.index, a.last + 1);
+  if (kind === 'utmost') {
+    const joins = readingJoins(values);
+    if (readingJoins(next).some((joined, i) => joined !== joins[i])) {
+      $('pickHint').textContent = '對調後同一人會接連兩段，已保留原來的分段。';
+      return;
+    }
+  }
+  rememberPick();
+  selected[kind] = next;
+  renderState(currentState);
+  saveAssignments();
+}
+
+function cancelReaderDrag() {
+  if (!readerDrag) return;
+  clearTimeout(readerDrag.timer);
+  readerDrag.badge?.remove();
+  for (const el of document.querySelectorAll('.swap-source, .swap-target')) el.classList.remove('swap-source', 'swap-target');
+  readerDrag = null;
+}
+
+function setupReaderDrag(grid) {
+  const mark = (range, className) => {
+    for (const card of grid.children) {
+      const i = Number(card.dataset.index);
+      card.classList.toggle(className, !!range && i >= range.index && i <= range.last);
+    }
+  };
+  function move(event) {
+    const drag = readerDrag;
+    if (!drag || drag.id !== event.pointerId || drag.grid !== grid) return;
+    const { clientX: x, clientY: y } = event;
+    if (!drag.badge) {
+      if (event.type === 'pointermove' && Math.hypot(x - drag.x, y - drag.y) < 6) return;
+      if (!grid.hasPointerCapture(drag.id)) return cancelReaderDrag();
+      drag.badge = document.createElement('div');
+      drag.badge.className = 'dragged-name';
+      drag.badge.textContent = drag.name;
+      drag.badge.setAttribute('aria-hidden', 'true');
+      $('consoleView').append(drag.badge);
+      mark(readerRange(drag.kind, drag.index), 'swap-source');
+    }
+    drag.badge.style.left = `${Math.max(0, Math.min(x - drag.badge.offsetWidth / 2, innerWidth - drag.badge.offsetWidth))}px`;
+    drag.badge.style.top = `${Math.max(0, y - drag.badge.offsetHeight - 10)}px`;
+    const card = document.elementFromPoint(x, y)?.closest('.reading-card');
+    const target = card?.parentElement === grid ? Number(card.dataset.index) : -1;
+    drag.target = selected[drag.kind][target] !== drag.member ? target : -1;
+    mark(readerRange(drag.kind, drag.target), 'swap-target');
+  }
+  grid.addEventListener('pointerdown', event => {
+    const button = event.target.closest('.reading-pick.can-swap');
+    if (!button || !event.isPrimary || event.button !== 0 || joinSelection) return;
+    const card = button.closest('.reading-card');
+    const kind = card.dataset.kind, index = Number(card.dataset.index);
+    cancelReaderDrag();
+    readerDrag = { grid, kind, index, member: selected[kind][index], name: button.textContent,
+      id: event.pointerId, x: event.clientX, y: event.clientY, target: -1 };
+    grid.setPointerCapture(event.pointerId);
+    readerDrag.timer = setTimeout(() => { if (readerDrag && !readerDrag.badge) move(event); }, 350);
+  });
+  grid.addEventListener('pointermove', move);
+  grid.addEventListener('pointerup', event => {
+    const drag = readerDrag;
+    if (drag?.grid !== grid || drag.id !== event.pointerId) return;
+    if (drag.badge) move(event);
+    cancelReaderDrag();
+    if (drag.member !== selected[drag.kind][drag.index]) return;
+    if (drag.badge) exchangeReaders(drag.kind, drag.index, drag.target);
+    // Capture sends the native click to the grid. Forward a normal tap to the name.
+    else grid.querySelector(`[data-index="${drag.index}"] .reading-pick`)?.click();
+  });
+  grid.addEventListener('lostpointercapture', () => { if (readerDrag?.grid === grid) cancelReaderDrag(); });
+  grid.addEventListener('keydown', event => {
+    if (!event.altKey || !['ArrowUp','ArrowDown'].includes(event.key) || !event.target.matches('.can-swap')) return;
+    event.preventDefault();
+    const { kind, index } = event.target.closest('.reading-card').dataset;
+    const range = readerRange(kind, Number(index));
+    const target = event.key === 'ArrowUp' ? range.index - 1 : range.last + 1;
+    exchangeReaders(kind, Number(index), target);
+    grid.querySelector(`[data-index="${target}"] .can-swap`)?.focus();
+  });
 }
 
 function setupDisplayOption(id, apply) {
@@ -114,8 +205,10 @@ function setupConsole() {
   }).observe(document.querySelector('.host-clock-bar'));
   setupDisplayOption('hostTheme', value => { document.documentElement.dataset.theme = value; });
   setupDisplayOption('hostSize', updateHostDisplayScale);
+  for (const grid of document.querySelectorAll('.assignment-grid')) setupReaderDrag(grid);
+  window.addEventListener('blur', cancelReaderDrag);
   $('joinPick').onclick = () => {
-    if (swapping) $('swapPick').click();
+    cancelReaderDrag();
     if (joinSelection) stopJoining();
     else {
       joinSelection = [];
@@ -123,24 +216,21 @@ function setupConsole() {
     }
     renderState(currentState);
   };
-  $('swapPick').onclick = () => {
-    if (joinSelection) $('joinPick').click();
-    swapping = !swapping;
-    swapFirst = null;
-    $('swapPick').setAttribute('aria-pressed', String(swapping));
-    $('pickHint').textContent = swapping ? '依序點選同一項目中的兩個分段，或再按對調取消' : '';
-  };
-  $('undoPick').onclick = () => {
-    if (!previousPick) return;
-    ({ selected, activeSlots } = previousPick);
-    clearEdits();
-    renderState(currentState);
-    saveAssignments();
-  };
-  $('prepRetry').onclick = () => {
-    window.hostApi.stageAction('retry');
-    $('refreshButton').click();
-  };
+  const mac = window.hostApi.platform === 'darwin';
+  $('undoPick').title = mac ? '復原 (⌘Z)' : '復原 (Ctrl+Z)';
+  $('redoPick').title = mac ? '重做 (⇧⌘Z)' : '重做 (Ctrl+Shift+Z 或 Ctrl+Y)';
+  $('undoPick').onclick = () => restorePick(undoPicks, redoPicks);
+  $('redoPick').onclick = () => restorePick(redoPicks, undoPicks);
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape') cancelReaderDrag();
+    if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey) ||
+        $('consoleView').classList.contains('hidden') || event.target.isContentEditable ||
+        event.target.closest?.('input, textarea, select, [role="textbox"]')) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && !(key === 'y' && event.ctrlKey && !event.shiftKey)) return;
+    event.preventDefault();
+    $(event.shiftKey || key === 'y' ? 'redoPick' : 'undoPick').click();
+  });
   $('stageFinish').onclick = () => window.hostApi.stageAction('finish');
   $('stageReopen').onclick = () => window.hostApi.stageAction('reopen');
   function receive(stage) {
@@ -158,46 +248,11 @@ function setupConsole() {
   window.hostApi.stage().then(stage => { if (!projection) receive(stage); }).catch(() => {});
 }
 
-function renderPreparation(stage) {
-  const state = currentState;
+function renderHostDay(stage) {
   const day = taipeiDateKey();
   const label = DevotionalDate.dayLabel();
   $('hostDay').textContent = (stage?.locked ? '聚會中' : label === '今天' ? '今天' : '預備聚會') + ' · ' + day.slice(5).replace('-', '/');
   $('hostDay').title = day;
-  if (!stage || stage.date !== day) {
-    $('prepSummary').textContent = '等待更新 ' + day + ' 的內容';
-    $('prepList').replaceChildren();
-    return;
-  }
-  const sharing = state.utmostSharing;
-  const sharer = sharing?.date === day && sharing.found && sharing.sharer;
-  const checks = [
-    ['經文', stage.scripture || '尚未取得', !!stage.scripture],
-    ['敬拜', [stage.title, stage.video].filter(Boolean).join(' · '), stage.video === '已備妥'],
-    ['朗讀', stage.material?.replace(/^(自訂|靈修)教材・?/, '') || '尚未取得', !!stage.material],
-    ['分享', sharer || '尚未排定', !!sharer],
-    ['名單', (state.roster?.length || 0) + ' 人', !!state.roster?.length]
-  ];
-  if (stage.stale.length || state.stale || stage.scheduleError) {
-    const time = stage.stale.find(Boolean) || state.fetchedAt;
-    checks.push(['離線資料', time ? new Date(time).toLocaleString('zh-TW', {timeZone:'Asia/Taipei'}) : '請重新檢查', false]);
-  }
-  for (const warning of stage.warnings) checks.push(['未來七天', warning, false]);
-  const issues = checks.filter(item => !item[2]);
-  const key = day + '/' + issues.map(item => item[0]).join('/') + stage.rest + !!stage.locked;
-  const prep = $('prep');
-  if (key !== prepKey) prep.open = !stage.locked && !stage.rest && !!issues.length;
-  prepKey = key;
-  prep.classList.toggle('attention', !stage.rest && issues.length > 0);
-  $('prepSummary').textContent = stage.rest ? stage.material : issues.length ? issues.length + ' 項待確認' : '✓ 預備完成';
-  $('prepRetry').disabled = !!stage.locked;
-  $('prepList').replaceChildren();
-  if (!stage.rest) for (const [name, value, ok] of [...issues, ...checks.filter(item => item[2])]) {
-    const row = document.createElement('div');
-    row.classList.toggle('attention', !ok);
-    row.textContent = (ok ? '✓ ' : '！') + name + '　' + value;
-    $('prepList').append(row);
-  }
 }
 
 function slotOnPage(stage, index) {
@@ -208,10 +263,11 @@ function slotOnPage(stage, index) {
 
 function renderConsole() {
   const stage = projection?.date === taipeiDateKey() ? projection : null;
-  renderPreparation(stage);
+  renderHostDay(stage);
   const rest = !!stage?.rest;
   for (const group of document.querySelectorAll('.service-group, .host-actions')) group.classList.toggle('hidden', rest);
-  $('undoPick').disabled = !previousPick;
+  $('undoPick').disabled = !undoPicks.length || rest;
+  $('redoPick').disabled = !redoPicks.length || rest;
   const runs = readingRuns(currentUtmostSegments, readingJoins(selected.utmost));
   if (joinSelection) {
     const range = pendingRange();

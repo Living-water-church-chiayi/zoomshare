@@ -223,14 +223,20 @@ async function run() {
   await js("$('softwareCheck').click()");
   await until("!$('softwareInstall').hidden");
   const originalInk = await js("getComputedStyle($('readingLines')).color");
+  assert.equal(await js("$('pinToolbar').checked"), true);
+  await js(`$('flowScreen').dataset.step = 'scripture';
+    renderFlowPageContent({type:'scripture', verses:[{ch:1, v:1, text:'測試經文'}]})`);
   for (const [theme, accent] of Object.entries({pine:'rgb(35, 94, 80)', walnut:'rgb(131, 76, 46)', plum:'rgb(112, 72, 130)', ocean:'rgb(23, 89, 151)'})) {
     await peer.webContents.executeJavaScript(`$('hostTheme').value='${theme}'; $('hostTheme').dispatchEvent(new Event('change'))`);
     await until(`$('settingsPanel').dataset.theme === '${theme}'`);
     assert.deepEqual(await js(`[
       getComputedStyle($('dateText')).backgroundColor, getComputedStyle($('scriptureLabel')).color,
-      getComputedStyle($('readingLines').parentNode).borderLeftColor, getComputedStyle($('readingLines')).color
-    ]`), [accent, accent, accent, originalInk]);
+      getComputedStyle($('readingLines').parentNode).borderLeftColor, getComputedStyle($('readingLines')).color,
+      getComputedStyle(document.querySelector('.flow-topbar')).backgroundColor,
+      getComputedStyle(document.querySelector('.scripture-verse-number')).backgroundColor
+    ]`), [accent, accent, accent, originalInk, accent, accent]);
   }
+  await js("delete $('flowScreen').dataset.step; $('flowContent').replaceChildren()");
   peer.destroy();
   updates.hostClosed();
   await js("$('softwareInstall').click()");

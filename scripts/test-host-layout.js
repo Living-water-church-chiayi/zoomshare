@@ -175,9 +175,9 @@ async function run() {
     entries: [{ id: '下冊第15天' }, { id: '下冊第16天' }], body: '甲\n\n乙\n\n丙\n同段第二行\n\n丁\n\n戊'
   });
   const manualLabels = await window.webContents.executeJavaScript(`
-    ['utmostServiceTitle','readingUnit','todaySharingTitle','utmostParagraphSummary'].map(id => document.getElementById(id).textContent)
+    ['utmostServiceTitle','readingUnit','todaySharingTitle'].map(id => document.getElementById(id).textContent)
   `);
-  assert.deepEqual(manualLabels, ['《嚴肅會禱告手冊》','下冊第15天、下冊第16天','今日分享','共 5 段・最多 4 人']);
+  assert.deepEqual(manualLabels, ['《嚴肅會禱告手冊》','下冊第15天、下冊第16天','今日分享']);
   assert.doesNotMatch(await evaluate("$('utmostAssignments').textContent"), /甲|乙|丙|丁|戊|同段第二行|看全文/);
   assert.equal(await evaluate("document.querySelectorAll('.console-header svg, input[type=search]').length"), 0);
   assert.doesNotMatch(await evaluate("$('consoleView').textContent"), /教材|搜尋/);
@@ -194,13 +194,11 @@ async function run() {
     dateKey: today, ok: true, label: '竭誠獻上', body: '甲'.repeat(120) + '。' + '乙'.repeat(120) + '。\n\n短句。'
   });
   const handoff = await window.webContents.executeJavaScript(`({
-    summary: document.getElementById('utmostParagraphSummary').textContent,
     badges: Array.from(document.querySelectorAll('#utmostAssignments .reader-ordinal'), el => el.textContent),
     labels: Array.from(document.querySelectorAll('#utmostAssignments .reader-scope'), el => el.textContent),
     book: $('utmostServiceTitle').textContent, unitHidden: $('readingUnit').hidden,
     cards: $('utmostAssignments').textContent
   })`);
-  assert.equal(handoff.summary, '共 2 段・最多 2 人');
   assert.deepEqual(handoff.badges, []);
   assert.deepEqual(handoff.labels, ['第 1 段上半','第 1 段下半至第 2 段']);
   assert.equal(handoff.book, '《竭誠獻上》');
@@ -407,13 +405,19 @@ async function run() {
     list.children[1].click();
     result.push(list.children[1].getAttribute('aria-current'));
     result.push(list.children[1].querySelector('.reading-pick').getAttribute('aria-pressed'));
-    $('swapPick').click();
-    $('scriptureAssignments').children[0].click();
-    $('scriptureAssignments').children[1].click();
+    list.children[0].querySelector('.reading-pick').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowDown', altKey:true, bubbles:true }));
     result.push(selected.scripture.slice(0,2));
     $('undoPick').click();
     result.push(selected.scripture.slice(0,2));
+    const shortcut = options => window.dispatchEvent(new KeyboardEvent('keydown', {key:'z', ...options}));
+    shortcut({metaKey:true, shiftKey:true});
+    result.push(selected.scripture.slice(0,2));
+    shortcut({metaKey:true}); shortcut({ctrlKey:true});
+    result.push(selected.scripture[1]);
+    shortcut({ctrlKey:true,shiftKey:true});
+    result.push(selected.scripture.slice(0,2));
     $('scriptureAssignments').children[1].querySelector('.clear-assignment').click();
+    result.push($('redoPick').disabled);
     $('hostSize').value = '1.24';
     $('hostSize').dispatchEvent(new Event('change'));
     result.push(document.body.scrollWidth <= document.body.clientWidth);
@@ -421,10 +425,22 @@ async function run() {
     $('hostSize').dispatchEvent(new Event('change'));
     return result;
   })()`);
-  assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', true, 'step', 'true', ['utmost','reader'], ['reader','utmost'], true]);
+  assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', true, 'step', 'true', ['utmost','reader'], ['reader','utmost'],
+    ['utmost','reader'], '', ['reader','utmost'], true, true]);
   assert.doesNotMatch(await evaluate(`$('consoleView').textContent + Array.from(document.querySelectorAll('[title],[aria-label]'),
     el => el.title + el.getAttribute('aria-label')).join(' ')`), /(?:第\s*)?[一二三四0-9]\s*位|下一位/);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(await evaluate(`(() => {
+    const zoom = $('meetingLabel').getBoundingClientRect();
+    const sharing = $('todaySharingName').getBoundingClientRect();
+    const summary = document.querySelector('.all-online summary');
+    summary.click();
+    const open = $('allOnlineList').offsetHeight > 0;
+    summary.click();
+    return [!$('prep') && !$('utmostParagraphSummary'), sharing.right <= zoom.left,
+      sharing.top < zoom.bottom && zoom.top < sharing.bottom, open];
+  })()`), [true, true, true, true]);
   const consumedKeys = await window.webContents.executeJavaScript(`(() => {
     const results = [];
     const send = (key, options = {}, target = window) => {

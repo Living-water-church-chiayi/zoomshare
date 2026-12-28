@@ -39,14 +39,21 @@
       <div class="host-clock-bar">
         <header class="host-clock-row console-header">
           <div><h1>主持台</h1><span id="hostDay" class="eyebrow"></span></div>
-          <div class="clock-time">台北時間<time id="hostClock" class="host-clock" aria-label="台北時間"></time></div>
+          <time id="hostClock" class="host-clock" aria-label="台北時間" title="台北時間"></time>
         </header>
-        <section class="today-sharing" aria-labelledby="todaySharingTitle">
-          <span id="todaySharingTitle">今日分享</span>
-          <strong id="todaySharingName">讀取中…</strong>
-          <small id="todaySharingNext"></small>
-          <small id="utmostParagraphSummary">正在計算段落…</small>
-        </section>
+        <details class="all-online">
+          <summary>
+            <span class="today-sharing"><span id="todaySharingTitle">今日分享</span>
+              <strong id="todaySharingName">讀取中…</strong><small id="todaySharingNext"></small>
+            </span>
+            <span id="meetingLabel">Zoom 在線</span><strong id="allOnlineCount">0</strong>
+          </summary>
+          <div id="meetingBar" class="meeting-bar">
+            <span id="meetingState">尚未偵測到 Zoom 會議</span>
+            <strong id="onlineCount">0 人在線</strong>
+          </div>
+          <div id="allOnlineList" class="online-list"></div>
+        </details>
         <section id="appUpdate" class="app-update" aria-label="軟體更新" hidden>
           <div class="update-heading">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -72,31 +79,16 @@
         </div>
         <button id="stageReopen" type="button" hidden>回到朗讀最後一頁</button>
       </div>
-      <div class="meeting-details">
-      <details class="all-online">
-        <summary><span id="meetingLabel">Zoom 在線</span><strong id="allOnlineCount">0</strong></summary>
-        <div id="meetingBar" class="meeting-bar">
-          <span id="meetingState">尚未偵測到 Zoom 會議</span>
-          <strong id="onlineCount">0 人在線</strong>
-        </div>
-        <div id="allOnlineList" class="online-list"></div>
-      </details>
-      <details id="prep" class="host-tools">
-        <summary id="prepSummary">預備檢查中…</summary>
-        <div id="prepList"></div>
-        <button id="prepRetry" type="button">重新檢查</button>
-      </details>
-      </div>
       <div id="notice" class="notice hidden" role="alert"></div>
       <div class="host-actions service-choice" role="group" aria-label="安排朗讀">
         <button id="showScripture" type="button" aria-controls="scriptureGroup" aria-pressed="true">經文 <span id="scriptureCount"></span></button>
         <button id="showUtmost" type="button" aria-controls="utmostGroup" aria-pressed="false"><strong id="utmostServiceTitle">今日分享</strong> <span id="utmostCount"></span></button>
       </div>
       <div class="host-tools host-actions">
-        <strong id="serviceProgress"></strong>
+        <h2 id="serviceProgress"></h2>
         <button type="button" id="joinPick" aria-pressed="false" aria-controls="utmostAssignments" hidden>連讀</button>
-        <button type="button" id="undoPick" disabled>復原</button>
-        <button type="button" id="swapPick" aria-pressed="false">對調</button>
+        <button type="button" id="undoPick" aria-keyshortcuts="Meta+Z Control+Z" disabled>復原</button>
+        <button type="button" id="redoPick" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y" disabled>重做</button>
       </div>
       <div id="pickHint" role="status"></div>
       <section id="scriptureGroup" class="service-group scripture-service" aria-label="經文分段">

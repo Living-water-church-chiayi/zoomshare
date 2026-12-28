@@ -641,7 +641,7 @@ function coverMeasurementScript() {
     scriptureLabel.textContent = '本日經文：';
     const reading = document.getElementById('readingLines');
     reading.replaceChildren();
-    for (const text of ['提摩太後書三：1-17', '竭誠獻上']) {
+    for (const text of ['約翰福音1:1-18', '《竭誠獻上》']) {
       const row = document.createElement('div');
       row.textContent = text;
       reading.appendChild(row);
@@ -651,6 +651,9 @@ function coverMeasurementScript() {
     const top = document.querySelector('.overlay-top').getBoundingClientRect();
     const bottom = document.querySelector('.overlay-bottom').getBoundingClientRect();
     const readingBox = reading.getBoundingClientRect();
+    const labelBox = scriptureLabel.getBoundingClientRect();
+    const reference = reading.firstElementChild.getBoundingClientRect();
+    const material = reading.lastElementChild.getBoundingClientRect();
     const title = getComputedStyle(document.getElementById('title1'));
     const date = getComputedStyle(document.getElementById('dateText'));
     const card = getComputedStyle(document.querySelector('.overlay-bottom'));
@@ -666,6 +669,9 @@ function coverMeasurementScript() {
       scrollWidth: toolbar.scrollWidth,
       buttonRects: toolbarButtonRects
     };
+    toolbar.classList.remove('show');
+    const hiddenCardTop = document.querySelector('.overlay-bottom').getBoundingClientRect().top;
+    toolbar.classList.add('show');
     const settings = document.getElementById('settingsPanel');
     const settingsBackdrop = document.getElementById('settingsBackdrop');
     settings.style.transition = 'none';
@@ -678,7 +684,8 @@ function coverMeasurementScript() {
     const settingsFirstInput = document.getElementById('inWorshipUrl').getBoundingClientRect();
     const settingsRootStyle = getComputedStyle(document.documentElement);
     const settingsMetrics = {
-      scale: Number.parseFloat(settingsRootStyle.getPropertyValue('--settings-display-scale')) || 1,
+      scale: Number.parseFloat(settingsRootStyle.getPropertyValue('--settings-panel-scale')) || 1,
+      tabs: getComputedStyle(settings.querySelector('.settings-tabs')).flexDirection,
       rect: { top: settingsRect.top, right: settingsRect.right, bottom: settingsRect.bottom, left: settingsRect.left },
       clientWidth: settings.clientWidth,
       scrollWidth: settings.scrollWidth,
@@ -702,7 +709,7 @@ function coverMeasurementScript() {
       }),
       gap: bottom.top - top.bottom,
       topBottom: top.bottom,
-      cardTop: bottom.top,
+      cardTop: bottom.top, hiddenCardTop, titleSize: parseFloat(title.fontSize),
       cardBottom: bottom.bottom,
       titleStrokeWidth: Number.parseFloat(title.webkitTextStrokeWidth) || 0,
       dateStrokeWidth: Number.parseFloat(date.webkitTextStrokeWidth) || 0,
@@ -712,6 +719,8 @@ function coverMeasurementScript() {
       cardBackgroundImage: card.backgroundImage,
       cardBorderLeftWidth: Number.parseFloat(card.borderLeftWidth) || 0,
       cardWidth: bottom.width,
+      stacked: labelBox.bottom <= reference.top && reference.bottom < material.top,
+      materialBottom: material.bottom,
       cardRight: bottom.right,
       readingRight: readingBox.right
     };
@@ -758,7 +767,7 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   assert.equal(visual.blur, false);
   for (const rect of visual.titleBounds) {
     assert.ok(rect.top >= expectedViewport.height * .23, `${label}: title covers the photo's top inscription`);
-    assert.ok(rect.right <= expectedViewport.width * .56, `${label}: title reaches the photo's subject`);
+    assert.ok(rect.right <= expectedViewport.width * .68, `${label}: title reaches the photo's subject`);
   }
   assert.ok(visual.titleStrokeWidth >= 0.5 && visual.titleStrokeWidth <= 1.1, `${label}: title outline is not thin`);
   assert.equal(visual.dateStrokeWidth, 0, `${label}: orange date badge must stay unoutlined`);
@@ -771,9 +780,12 @@ function verifyCoverMetrics(metrics, expectedViewport) {
     visual.cardBorderLeftWidth >= 2.5 && visual.cardBorderLeftWidth <= 5.1,
     `${label}: scripture card accent is not restrained (${visual.cardBorderLeftWidth}px)`
   );
-  assert.ok(visual.cardWidth < expectedViewport.width * 0.65, `${label}: short scripture card still stretches across the cover`);
+  assert.ok(visual.cardWidth < expectedViewport.width * 0.3, `${label}: short scripture card still stretches across the cover`);
+  assert.ok(visual.stacked && visual.materialBottom < visual.cardBottom, `${label}: devotional must have its own row below the scripture`);
   assert.ok(visual.readingRight <= visual.cardRight + 1, `${label}: short scripture text escapes its card`);
-  assert.ok(visual.gap > expectedViewport.height * 0.1, `${label}: title and scripture card are cramped`);
+  assert.equal(visual.cardTop, visual.hiddenCardTop, `${label}: toolbar shifted the scripture`);
+  assert.ok(visual.titleSize >= expectedViewport.width * .06, `${label}: title lacks prominence`);
+  assert.ok(visual.gap > expectedViewport.height * 0.055, `${label}: title and scripture card are cramped`);
   assert.ok(visual.gap < expectedViewport.height * 0.2, `${label}: title and scripture card remain too far apart`);
   assert.ok(visual.cardBottom < expectedViewport.height * 0.86, `${label}: scripture card was not moved upward`);
   assert.ok(metrics.longContent.cardWidth <= expectedViewport.width * 0.86 + 1, `${label}: long scripture card exceeds its width cap`);
@@ -794,7 +806,10 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   assert.ok(toolbar.rect.left >= -1 && toolbar.rect.right <= expectedViewport.width + 1, `${label}: toolbar crosses the viewport edge`);
   assert.ok(toolbar.scrollWidth <= toolbar.clientWidth + 1, `${label}: toolbar content overflows its pill`);
   const settings = metrics.settings;
-  const expectedSettingsScale = Math.max(0.72, Math.min(1, Math.min(expectedViewport.width / 1280, expectedViewport.height / 720)));
+  const expectedSettingsScale = Math.min(1, expectedViewport.width * .96 / 1060, expectedViewport.height * .94 / 720);
+  assert.equal(settings.tabs, 'column');
+  assert.ok(Math.abs(settings.rect.right - settings.rect.left - expectedSettingsScale * 1060) < 1);
+  assert.ok(Math.abs(settings.rect.bottom - settings.rect.top - expectedSettingsScale * 720) < 1);
   assert.ok(Math.abs(settings.scale - expectedSettingsScale) <= 0.001, `${label}: settings scale is incorrect`);
   assert.ok(settings.rect.left >= -1, `${label}: settings panel crosses the left viewport edge`);
   assert.ok(settings.rect.right <= expectedViewport.width + 1, `${label}: settings panel crosses the right viewport edge`);
@@ -1111,6 +1126,7 @@ async function run() {
           badges: document.querySelectorAll('.utmost-heading .reader-ordinal, .utmost-reader-guide').length,
           labelCount: document.querySelectorAll('.utmost-body .scripture-reader').length,
           inline: getComputedStyle(stop).display, next: stop.nextSibling.textContent,
+          bar: getComputedStyle(stop).borderRightColor, barWidth: parseFloat(getComputedStyle(stop).borderRightWidth),
           paragraphs: Array.from(document.querySelectorAll('.utmost-paragraph'), el => el.textContent) };
       })()`);
       assert.equal(splitReading.count, 1);
@@ -1119,6 +1135,8 @@ async function run() {
       assert.doesNotMatch(splitReading.heading, /第\s*\d+\s*位/);
       assert.equal(splitReading.labelCount, 0);
       assert.equal(splitReading.inline, 'inline');
+      assert.equal(splitReading.bar, 'rgb(229, 101, 18)');
+      assert.ok(splitReading.barWidth >= 2);
       assert.equal(splitReading.next, '下一位從這一句開始。'.repeat(13));
       assert.deepEqual(splitReading.paragraphs, [longFirst, shortLast]);
       assert.equal(splitReading.fit.overflow, false);

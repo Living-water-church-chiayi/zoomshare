@@ -333,7 +333,8 @@ function mirrorCover() {
     for (const item of clone.querySelectorAll('[id]')) item.removeAttribute('id');
     copy.append(clone);
   }
-  copy.style.transform = `scale(${preview.getBoundingClientRect().width / canvas.clientWidth})`;
+  // The settings panel scales the whole preview, including the cloned canvas.
+  copy.style.transform = `scale(${preview.clientWidth / canvas.clientWidth})`;
   preview.replaceChildren(copy);
 }
 
@@ -977,7 +978,7 @@ function readWorshipTime(prefix) {
 
 function fillSettings() {
   $('preparationTime').value = cfg.preparationTime || '10:00';
-  $('pinToolbar').checked = !!cfg.pinToolbar;
+  $('pinToolbar').checked = cfg.pinToolbar !== false;
   $('dateAuto').checked = !!cfg.dateAuto;
   $('manualDateFields').hidden = !!cfg.dateAuto;
   fillDateSelects();
@@ -1436,9 +1437,10 @@ function updateFlowDisplayScale() {
     MAIN_TOOLBAR_SCALE_MAX,
     appChromeScale
   ));
-  const settingsScale = Math.max(0.72, Math.min(1, appChromeScale));
+  // Keep the desktop panel's proportions and column positions at every window size.
+  const settingsScale = Math.min(1, viewportWidth * .96 / 1060, viewportHeight * .94 / 720);
   document.documentElement.style.setProperty('--toolbar-display-scale', toolbarScale.toFixed(6));
-  document.documentElement.style.setProperty('--settings-display-scale', settingsScale.toFixed(6));
+  document.documentElement.style.setProperty('--settings-panel-scale', settingsScale.toFixed(6));
   if (!screen) return 1;
   const scale = Math.max(0.01, Math.min(
     viewportWidth / FLOW_LAYOUT_WIDTH,
@@ -1803,18 +1805,16 @@ function createUtmostPage(data) {
   };
 }
 
-// Measure inside the 405 × 720 projection frame. Keep paragraphs together
-// where possible, carrying the reader's paragraph number across page breaks.
+// Daily devotionals fit on one sheet. Manuals retain their own section breaks.
 function buildMaterialPages(data) {
   if (!data.entries) {
     const page = createUtmostPage(data);
     if (data.ok && data.body && (!data.label || plainBookTitle(data.label) === '竭誠獻上')) {
       const readers = window.AssignmentShared.utmostReadingSegments(data.body).filter(reader => reader.active);
       if (readers.length > 1) page.hasHandoffs = true;
-      page.stops = readers
-        .filter(reader => reader.ending)
-        .map((reader, index) => ({ nextSlot: index + 1, paragraph: reader.endParagraph, end: reader.stopOffset,
-          start: reader.stopOffset - reader.ending.length }));
+      page.readerMarkers = readers.map((_, index) => ({ readerIndex: index + 1 }));
+      page.numbers = page.paragraphs.map((_, index) => index + 1);
+      page.readers = readers;
     }
     return [page];
   }
@@ -1899,73 +1899,17 @@ function buildMaterialPages(data) {
   return pages.map((page, i) => ({ ...page, readers, progress: (i + 1) + ' / ' + pages.length }));
 }
 
-// Project long daily readings at the same size as short ones. Keep the original
-// paragraph numbers, including when a handoff falls inside a single paragraph.
-function paginateDevotional(source) {
-  const pages = [];
-  const stops = source.stops || [];
-  const newPage = () => ({ ...source, verse: pages.length ? '' : source.verse,
-    paragraphs: [], numbers: [], stops: [], progress: '1 / 1', readerMarkers: [] });
-  let page = newPage();
-  const finish = () => { pages.push(page); page = newPage(); };
-  const fits = text => {
-    renderFlowPageContent({ ...page, paragraphs: [...page.paragraphs, text] });
-    return !flowContentOverflows();
-  };
-  for (const [i, paragraph] of source.paragraphs.entries()) {
-    const number = i + 1;
-    const cues = stops.filter(stop => stop.paragraph === number);
-    if (page.paragraphs.length && !fits(paragraph)) finish();
-    let offset = 0;
-    while (offset < paragraph.length) {
-      const rest = paragraph.slice(offset);
-      let length = rest.length;
-      if (!fits(rest)) {
-        if (!fits(Array.from(rest)[0])) {
-          // A very long verse may need its own page before the body.
-          if (page.verse?.text && !page.paragraphs.length && fits('')) { finish(); continue; }
-          return [source];
-        }
-        const prefix = largestFittingVersePrefix({}, rest, false, verses => fits(verses[0].text));
-        const cut = Math.max(...['。', '！', '？', '；', '，'].map(c => prefix.lastIndexOf(c))) + 1;
-        length = cut > prefix.length * .6 ? cut : prefix.length;
-        const cue = cues.find(stop => stop.start < offset + length && stop.end > offset + length);
-        if (cue && cue.start > offset) length = cue.start - offset;
-      }
-      if (offset) page.continued = true;
-      page.paragraphs.push(rest.slice(0, length));
-      page.numbers.push(number);
-      for (const cue of cues) {
-        if (cue.end <= offset || cue.end > offset + length) continue;
-        page.stops.push({ ...cue, paragraph: page.paragraphs.length,
-          start: Math.max(0, cue.start - offset), end: cue.end - offset });
-      }
-      offset += length;
-      if (offset < paragraph.length) finish();
-    }
-  }
-  if (page.paragraphs.length) finish();
-  let readerIndex = 1;
-  pages.forEach((part, i) => {
-    part.progress = `${i + 1} / ${pages.length}`;
-    if (!source.hasHandoffs) return;
-    part.readerMarkers.push({ readerIndex });
-    for (const cue of part.stops) {
-      readerIndex = cue.nextSlot + 1;
-      if (cue.paragraph < part.paragraphs.length || part.paragraphs.at(-1).slice(cue.end).trim()) {
-        part.readerMarkers.push({ readerIndex });
-      }
-    }
-  });
-  return pages;
-}
-
 function createUtmostPageElement(page) {
   // Change only the visible cues. Keep the original pagination and offsets so
   // assigning, splitting and undoing during a reading never moves the text to another page.
   const joins = readingPlan && readingPlan.date === appDateKey() ? readingPlan.joins : [];
-  const runs = page.manual && page.readers && joins.some(Boolean)
+  const runs = page.readers && (!page.manual || joins.some(Boolean))
     ? window.AssignmentShared.readingRuns(page.readers, joins) : null;
+  // Only the end of a split or multi-paragraph turn needs an extra cue.
+  // Always use the underlying paragraph offset, even after joining slots.
+  const stops = !page.manual && runs ? runs.slice(0, -1)
+    .filter(run => run.endsAbove || run.startsBelow || run.startParagraph !== run.endParagraph)
+    .map(run => page.readers[run.last]) : [];
   const sheet = document.createElement('article');
   sheet.className = page.section ? 'utmost-sheet material-sheet' : 'utmost-sheet';
   if (page.hasHandoffs && !page.section) sheet.classList.add('devotional-sheet');
@@ -2079,15 +2023,16 @@ function createUtmostPageElement(page) {
         cursor = to;
       }
       p.append(paragraph.slice(cursor));
-    } else if (page.stops?.length) {
+    } else if (stops.length) {
       let cursor = 0;
-      for (const stop of page.stops) {
-        if (stop.paragraph !== index + 1 || joins[stop.nextSlot]) continue;
+      for (const stop of stops) {
+        if (stop.endParagraph !== index + 1) continue;
+        const start = stop.stopOffset - stop.ending.length;
         const cue = document.createElement('span');
         cue.className = 'utmost-stop';
-        cue.textContent = paragraph.slice(stop.start, stop.end);
-        p.append(paragraph.slice(cursor, stop.start), cue);
-        cursor = stop.end;
+        cue.textContent = paragraph.slice(start, stop.stopOffset);
+        p.append(paragraph.slice(cursor, start), cue);
+        cursor = stop.stopOffset;
       }
       p.append(paragraph.slice(cursor));
     } else p.textContent = paragraph;
@@ -2718,15 +2663,6 @@ async function showUtmostFlow(navigationToken, options) {
     let pages;
     try {
       pages = buildMaterialPages(data);
-      if (data.ok && !data.entries) {
-        // Measure before notifying the host, so it never briefly shows the final
-        // page controls or the wrong reader during a refresh.
-        setFlowVisible(true);
-        if ($('flowContent').clientHeight) {
-          renderFlowPageContent(pages[0]);
-          if (flowContentOverflows()) pages = paginateDevotional(pages[0]);
-        }
-      }
     }
     catch (error) {
       pages = [createUtmostPage({ label: data.label, title: '無法排版', body: error.message })];
@@ -2736,7 +2672,7 @@ async function showUtmostFlow(navigationToken, options) {
     displayedReading = { key: readingKey('utmost'), content: readingContent(data) };
     const pageRenderToken = flowPageRenderToken;
     if (!await waitForFlowLayout(navigationToken) || pageRenderToken !== flowPageRenderToken) return false;
-    if (data.entries || pages.length > 1) return true;
+    if (data.entries) return true;
     return await fitCurrentFlowPageToScreen(UTMOST_MIN_REGULAR_SCALE, navigationToken, pageRenderToken);
   } finally {
     if (navigationToken === flowNavigationToken) flowLoading = false;
@@ -3606,7 +3542,7 @@ function showToolbar() {
   hideTimer = setTimeout(() => {
     hideTimer = null;
     if (!$('settingsPanel').classList.contains('hidden')) return;
-    if (!worshipActive && (mainToolbarHovered || cfg?.pinToolbar)) return;
+    if (!worshipActive && (mainToolbarHovered || cfg?.pinToolbar !== false)) return;
     if (worshipActive && (worshipControlsHovered || worshipMarkerDrag)) return;
     $('toolbar').classList.remove('show');
     $('worshipControls').classList.remove('show');
@@ -4310,7 +4246,7 @@ function setupSettingsTabs() {
 function applyLocalTheme() {
   let theme = 'plum';
   try { theme = localStorage.getItem('hostTheme') || theme; } catch { /* Storage unavailable. */ }
-  for (const el of document.querySelectorAll('#dateText, .overlay-bottom, #settingsPanel')) el.dataset.theme = theme;
+  for (const el of document.querySelectorAll('#dateText, .overlay-bottom, #settingsPanel, #flowScreen')) el.dataset.theme = theme;
 }
 
 let settingsOpener = null;
