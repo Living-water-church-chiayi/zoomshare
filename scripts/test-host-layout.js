@@ -89,6 +89,15 @@ async function run() {
     action === 'state' ? updates.snapshot() : updates.command(action, revision));
   const loadHost = () => window.loadFile(path.join(projectRoot, 'src', 'host', 'index.html'));
   const evaluate = expression => window.webContents.executeJavaScript(expression);
+  async function resizeHost(width, height) {
+    window.setContentSize(width, height);
+    // A hidden Windows renderer may still report the previous viewport after setContentSize.
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await evaluate(`innerWidth === ${width} && innerHeight === ${height}`)) return;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.deepEqual(await evaluate('[innerWidth, innerHeight]'), [width, height]);
+  }
   const themeState = () => evaluate(`[$('hostTheme').value, document.documentElement.dataset.theme]`);
   await loadHost();
   assert.deepEqual(await themeState(), ['plum', 'plum']);
@@ -226,8 +235,7 @@ async function run() {
   window.webContents.send('presence:state', state);
   await new Promise((resolve) => setTimeout(resolve, 100));
 
-  window.setContentSize(340, 460);
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await resizeHost(340, 460);
   const compact = await measureConsole();
   assert.equal(compact.viewportWidth, 340);
   assert.equal(compact.viewportHeight, 460);
@@ -313,8 +321,7 @@ async function run() {
   await window.webContents.executeJavaScript(`document.querySelector('#utmostAssignments .assignment-card').click()`);
   const utmostCandidateIds = await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('#utmostEligibleList .candidate-button'), (item) => item.dataset.memberId)`);
   assert.deepEqual(utmostCandidateIds, ['utmost']);
-  window.setContentSize(320, 700);
-  await new Promise(resolve => setTimeout(resolve, 150));
+  await resizeHost(320, 700);
   const fitsNarrowCard = await evaluate(`(() => {
     $('showUtmost').click();
     $('utmostEligibleList').firstChild.click();
@@ -341,8 +348,7 @@ async function run() {
     assert.equal(item.text, '第 1–2 段');
     assert.ok(item.rows === 1 && item.gap >= 0, `Narrow paragraph range wraps or collides with clear: ${JSON.stringify(item)}`);
   }
-  window.setContentSize(340, 460);
-  await new Promise(resolve => setTimeout(resolve, 350));
+  await resizeHost(340, 460);
 
   assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.host-settings')`), null, 'staff settings must not appear in the host console');
 
@@ -568,11 +574,9 @@ async function run() {
     fs.writeFileSync(path.resolve(process.env.HOST_PREVIEW_OUTPUT + '-' + name + '.png'), image.toPNG());
   };
   await evaluateUpdate("window.scrollTo(0,0)");
-  window.setContentSize(460, 760);
-  await waitForUpdate('innerWidth === 460');
+  await resizeHost(460, 760);
   await preview('available');
-  window.setContentSize(340, 460);
-  await waitForUpdate('innerWidth === 340');
+  await resizeHost(340, 460);
   await evaluateUpdate("$('hostSize').value='1.24'; updateHostDisplayScale()");
   assert.equal(await evaluateUpdate("document.body.scrollWidth <= innerWidth && $('deferUpdate').getBoundingClientRect().right <= innerWidth"),true);
   await preview('compact');
