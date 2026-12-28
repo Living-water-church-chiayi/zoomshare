@@ -69,6 +69,7 @@ async function run() {
     show: false,
     webPreferences: {
       partition: 'host-layout-test',
+      backgroundThrottling: false,
       preload: path.join(projectRoot, 'src', 'host', 'host-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -90,13 +91,18 @@ async function run() {
   const loadHost = () => window.loadFile(path.join(projectRoot, 'src', 'host', 'index.html'));
   const evaluate = expression => window.webContents.executeJavaScript(expression);
   async function resizeHost(width, height) {
+    const scale = expectedHostScale({ viewportWidth: width, viewportHeight: height });
     window.setContentSize(width, height);
-    // A hidden Windows renderer may still report the previous viewport after setContentSize.
+    // On Windows the new viewport can be visible before the app receives resize.
+    let actual;
     for (let attempt = 0; attempt < 100; attempt++) {
-      if (await evaluate(`innerWidth === ${width} && innerHeight === ${height}`)) return;
+      actual = await evaluate(`[innerWidth, innerHeight,
+        document.documentElement.style.getPropertyValue('--host-display-scale'),
+        (${scale} * Number($('hostSize').value || 1)).toFixed(6)]`);
+      if (actual[0] === width && actual[1] === height && actual[2] === actual[3]) return;
       await new Promise(resolve => setTimeout(resolve, 30));
     }
-    assert.deepEqual(await evaluate('[innerWidth, innerHeight]'), [width, height]);
+    assert.deepEqual(actual.slice(0, 3), [width, height, actual[3]], 'host viewport and scale must settle');
   }
   const themeState = () => evaluate(`[$('hostTheme').value, document.documentElement.dataset.theme]`);
   await loadHost();
