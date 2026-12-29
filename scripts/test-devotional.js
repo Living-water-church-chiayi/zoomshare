@@ -77,6 +77,47 @@ test('Utmost prefers two whole reading ranges when each covers 45–55 percent',
   assert.equal(manualParagraphSegments('甲\n\n乙\n\n丙\n\n丁').filter(r => r.active).length, 4);
 });
 
+test('December 30 keeps the middle paragraph whole and attaches the short closing line', () => {
+  const paragraphs = ['甲'.repeat(215)+'。','乙'.repeat(123)+'。'+'丙'.repeat(151)+'。','丁'.repeat(15)+'。'];
+  const slots = utmostReadingSegments(paragraphs.join('\r\n\r\n'));
+  assert.deepEqual(slots.filter(s => s.active).map(s => [s.label, s.characters]),
+    [['第 1 段',215],['第 2–3 段',289]]);
+  assert.deepEqual(slots[1].texts, paragraphs.slice(1));
+  assert.equal(slots[0].endsAbove, false);
+  assert.equal(slots[1].startsBelow, false);
+  assert.equal(slots[0].stopOffset, paragraphs[0].length);
+  assert.deepEqual(readingRuns(slots, readingJoins(['a','b'])).map(s => s.characters), [215,289]);
+});
+
+test('Utmost respects complete paragraphs even when a midpoint would be numerically better', () => {
+  const readers = counts => utmostReadingSegments(counts.map(n=>'文'.repeat(n)+'。').join('\n')).filter(s=>s.active);
+  for (const sizes of [[100,100,100,150], [150,150,150,150], [160,100,110]]) {
+    const turns = readers(sizes);
+    assert.ok(turns.every(t=>!t.endsAbove && !t.startsBelow));
+  }
+  const plan = paragraphs => utmostReadingSegments(paragraphs.join('\n')).filter(s=>s.active);
+  const hundred = '甲'.repeat(100)+'。';
+  const long = '乙'.repeat(150)+'。'+'丙'.repeat(50)+'。';
+  assert.deepEqual(plan([long,hundred]).map(t=>t.characters), [200,100]);
+  assert.deepEqual(plan([hundred,long]).map(t=>t.characters), [100,200]);
+  assert.deepEqual(plan([hundred, long, '結語。']).map(t=>t.characters), [100,202]);
+  assert.deepEqual(plan([hundred,hundred,hundred]).map(t=>t.characters), [100,100,100]);
+});
+
+test('a dominant paragraph uses a full stop, counts all neighbours and never forces a mid-clause cut', () => {
+  const sentence = '文'.repeat(60)+'。';
+  const tail = '末'.repeat(50)+'。';
+  const plan = body => utmostReadingSegments(body).filter(s=>s.active);
+  const turns = plan([sentence.repeat(7),tail,'結語。'].join('\n'));
+  assert.deepEqual(turns.map(s=>s.characters), [240,232]);
+  assert.deepEqual(turns.map(s=>s.label), ['第 1 段上半','第 1 段下半至第 3 段']);
+  assert.equal(turns[0].stopOffset, sentence.length * 4);
+  assert.deepEqual(turns[1].texts, [sentence.repeat(3),tail,'結語。']);
+  for (const text of ['甲'.repeat(120)+'，'+'乙'.repeat(120)+'。','「'+sentence.repeat(4)+'」','短。'.repeat(60)]) {
+    assert.equal(plan(text+'\n收尾。').length,1);
+  }
+});
+
 test('draft dates do not activate the manual or recur next year', () => {
   const row = ['2027/1/5','嚴肅會','上冊第1週','','FALSE'];
   const rows = [header, fallback, row];

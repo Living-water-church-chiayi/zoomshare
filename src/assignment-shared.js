@@ -110,7 +110,7 @@
 
   // Keep paragraphs consecutive. Minimize the sum of squared differences
   // from the average so a long paragraph can occupy a slot on its own.
-  function balancedSizes(weights, readers, splitStarts = null) {
+  function balancedSizes(weights, readers) {
     const sums = [0];
     for (const weight of weights) sums.push(sums.at(-1) + weight);
     const average = sums.at(-1) / readers;
@@ -122,9 +122,7 @@
         for (let start = Math.min(end - 1, best.length - 1); start >= reader - 1; start--) {
           const delta = sums[end] - sums[start] - average;
           if (delta > 0 && next[end] && delta * delta >= next[end].cost) break;
-          // Prefer the existing paragraph break when splitting barely helps.
-          const splitPenalty = splitStarts?.[start] ? (average * 0.25) ** 2 : 0;
-          const cost = best[start].cost + delta * delta + splitPenalty;
+          const cost = best[start].cost + delta * delta;
           if (!next[end] || cost < next[end].cost) {
             next[end] = { cost, sizes: [...best[start].sizes, end - start] };
           }
@@ -147,28 +145,56 @@
 
   // Only offer a handoff near the middle, outside quotations and references.
   // Punctuation and closing quotes stay with the person finishing the sentence.
-  function handoffOffset(text, length, before, after) {
-    const total = before + length + after;
+  function handoffOffset(text, length, before, total) {
     let depth = 0;
     let words = 0;
     let offset = 0;
     let best = Infinity;
     let cut = 0;
-    for (const token of text.matchAll(/[。！？!?；，,;]+[」』）”’】》]*\s*|./gu)) {
+    for (const token of text.matchAll(/[。！？!?]+[」』）”’】》]*\s*|./gu)) {
       const value = token[0];
       offset += value.length;
       if (/[「『（“‘【《(]/u.test(value)) depth++;
       depth = Math.max(0, depth - (value.match(/[」』）”’】》)]/gu) || []).length);
       if (/[\p{L}\p{N}]/u.test(value)) words++;
-      if (depth || !/^[。！？!?；，,;]/u.test(value) || /[（(]/.test(text[offset])) continue;
+      if (depth || !/^[。！？!?]/u.test(value) || /[（(]/.test(text[offset])) continue;
       // A short adjacent paragraph belongs to the same turn. Measure the
       // midpoint and both minimum shares against everything the pair reads.
       const share = (before + words) / total;
       if (!words || words === length || share < 0.3 || share > 0.7) continue;
-      const score = Math.abs(share - 0.5) + (/^[。！？!?]/u.test(value) ? 0 : 0.32);
+      const score = Math.abs(share - 0.5);
       if (score < best) { best = score; cut = offset; }
     }
     return cut;
+  }
+
+  // Group complete paragraphs before considering any within-paragraph cue.
+  function wholeParagraphTurns(lengths, total) {
+    if (lengths.length === 1 || !total) return [lengths.length];
+    const weights = [...lengths];
+    // A brief sign-off stays with its preceding paragraph even when a
+    // different grouping would yield slightly more equal totals.
+    const joinTail = weights.length > 2 && weights.at(-1) < weights.at(-2) / 2;
+    if (joinTail) {
+      const tail = weights.pop();
+      weights[weights.length - 1] += tail;
+    }
+    const pair = balancedSizes(weights, 2);
+    const share = weights.slice(0, pair[0]).reduce((sum, n) => sum + n, 0) / total;
+    let count = share >= 0.45 && share <= 0.55 ? 2 : Math.min(4, weights.length);
+    let sizes;
+    do {
+      sizes = count === 2 ? pair : balancedSizes(weights, count);
+      const minimum = total * 0.6 / count;
+      let offset = 0;
+      if (sizes.every(size => {
+        const start = offset;
+        offset += size;
+        return weights.slice(start, offset).reduce((sum, n) => sum + n, 0) >= minimum;
+      })) break;
+    } while (--count > 0);
+    if (joinTail) sizes[sizes.length - 1]++;
+    return sizes;
   }
 
   function utmostReadingSegments(body) {
@@ -176,36 +202,22 @@
     if (!paragraphs.length) return utmostParagraphSegments('');
     const lengths = paragraphs.map(readingLength);
     const total = lengths.reduce((sum, length) => sum + length, 0);
-    // Prefer two readers if a real paragraph boundary gives each 45–55%.
-    const pair = paragraphs.length > 1 && total > 0 ? balancedSizes(lengths, 2) : null;
-    const firstShare = pair ? lengths.slice(0, pair[0]).reduce((sum, n) => sum + n, 0) / total : 0;
-    const usePair = firstShare >= 0.45 && firstShare <= 0.55;
-    const target = usePair || (paragraphs.length === 1 && total >= 180) ? 2 : Math.min(4, paragraphs.length);
-    const parts = [];
-    paragraphs.forEach((text, i) => {
-      const length = lengths[i];
-      const before = i === 1 && (target === 2 || lengths[0] < length / 2) ? lengths[0] : 0;
-      const after = i === lengths.length - 2 && (target === 2 || lengths.at(-1) < length / 2) ? lengths.at(-1) : 0;
-      const cut = !usePair && length >= 80 && length > 1.2 * total / target
-        ? handoffOffset(text, length, before, after) : 0;
-      if (cut) parts.push({ number: i + 1, text: text.slice(0, cut), lower: false });
-      parts.push({ number: i + 1, text: text.slice(cut), lower: !!cut });
-    });
-    const weights = parts.map(p => readingLength(p.text));
-    const splitStarts = parts.map(p => p.lower);
-    let sizes = usePair ? pair : balancedSizes(weights, Math.min(target, parts.length), splitStarts);
-    // A brief closing sentence should not require its own reader. Rebalance
-    // adjacent passages until each turn reaches 60% of the average share.
-    while (sizes.length > 1) {
-      const minimum = total * 0.6 / sizes.length;
-      let offset = 0;
-      if (sizes.every(size => {
-        const start = offset;
-        offset += size;
-        return weights.slice(start, offset).reduce((sum, n) => sum + n, 0) >= minimum;
-      })) break;
-      sizes = balancedSizes(weights, sizes.length - 1, splitStarts);
+    const parts = paragraphs.map((text,i) => ({ number: i + 1, text, lower: false }));
+    // At most one handoff inside the text, only when one paragraph alone
+    // outweighs all the others by more than two to one.
+    const dominant = total >= 180 ? lengths.findIndex(n => n > 2 * (total - n)) : -1;
+    let sizes;
+    if (dominant >= 0) {
+      const before = lengths.slice(0, dominant).reduce((sum, n) => sum + n, 0);
+      const text = paragraphs[dominant];
+      const cut = handoffOffset(text, lengths[dominant], before, total);
+      if (cut) {
+        parts[dominant].text = text.slice(0, cut);
+        parts.splice(dominant + 1, 0, { number: dominant + 1, text: text.slice(cut), lower: true });
+        sizes = [dominant + 1, parts.length - dominant - 1];
+      }
     }
+    if (!sizes) sizes = wholeParagraphTurns(lengths, total);
     const slots = utmostParagraphSegments('');
     let cursor = 0;
     sizes.forEach((size, index) => {
@@ -218,12 +230,7 @@
       const end = `第 ${endParagraph} 段${endsAbove ? '上半' : ''}`;
       const label = startParagraph === endParagraph ? (endsAbove ? end : start)
         : first.lower || endsAbove ? start + '至' + end : `第 ${startParagraph}–${endParagraph} 段`;
-      // Rejoin unused candidate cuts so the original paragraph stays intact.
-      const texts = [];
-      for (const part of group) {
-        if (part.lower && texts.length) texts[texts.length - 1] += part.text;
-        else texts.push(part.text);
-      }
+      const texts = group.map(part => part.text);
       const stop = cursor < parts.length ? Array.from(texts.at(-1).trimEnd()).slice(-8).join('')
         .replace(/^.*[。！？；，,;](?=.{2,}$)/u, '') : '';
       slots[index] = {
