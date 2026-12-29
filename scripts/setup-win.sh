@@ -91,7 +91,10 @@ verify_sha256 "$TMP_DIR/FFMPEG-LICENSE.txt" "8ceb4b9ee5adedde47b31e975c1d90c73ad
 
 # Build the position-only Zoom panel helper with the system .NET Framework compiler.
 compiler="$(cygpath -u "$WINDIR")/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-"$compiler" -nologo -optimize+ -out:"$(cygpath -w "$TMP_DIR/zoom-windows.exe")" native/windows/ZoomWindows.cs
+# Framework csc expects native paths even when launched from Git Bash.
+source_path="$(cygpath -aw native/windows/ZoomWindows.cs)"
+output_path="$(cygpath -aw "$TMP_DIR/zoom-windows.exe")"
+"$compiler" -nologo -optimize+ -out:"$output_path" "$source_path"
 printf '\n' | "$TMP_DIR/zoom-windows.exe" >/dev/null
 cp -f "$TMP_DIR/zoom-windows.exe" "$DEST/zoom-windows.exe"
 
