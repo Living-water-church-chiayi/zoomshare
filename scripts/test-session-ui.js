@@ -83,6 +83,9 @@ async function run() {
   }
   await window.loadFile(path.resolve(__dirname, '../src/renderer/index.html'));
   await until('!!cachedUtmost?.ok && !!cachedBible?.ok');
+  assert.ok(await js("$('canvas').classList.contains('no-background')"));
+  await js("setBackground('data:image/png;base64,AA==')");
+  await until("$('canvas').classList.contains('no-background') && $('bgImage').style.backgroundImage === 'none'");
   // Only a real, thin screenshot rim should trigger overscan. Replacing the
   // image must also clear an earlier inset, even if decoding finishes late.
   assert.deepEqual(await js(`(async () => {
@@ -121,10 +124,13 @@ async function run() {
     image.width = 2400; image.height = 900;
     const ctx = image.getContext('2d');
     ctx.fillStyle = '#367a51'; ctx.fillRect(0,0,2400,900);
+    setBackground('data:image/png;base64,AA==');
     setBackground(image.toDataURL());
     openSettings('general');
   })()`);
   await until(`$('photoPreview').getAttribute('aria-orientation') === 'horizontal' && $('photoPreview').querySelector('.date')`);
+  assert.ok(await js("!$('canvas').classList.contains('no-background')"));
+  assert.equal(await js("getComputedStyle($('toolbar')).visibility"), 'hidden');
   assert.deepEqual(await js(`(() => {
     const preview = $('photoPreview');
     const result = [preview.querySelector('.reading').textContent === $('readingLines').textContent,
@@ -320,6 +326,7 @@ async function run() {
   await restart();
   assert.equal(await js("$('dateText').textContent"),'12/29');
   const readingPosition = () => js(`document.querySelector('.overlay-bottom').getBoundingClientRect().top`);
+  assert.equal(await js("getComputedStyle($('toolbar')).visibility"), 'visible');
   const atRest = await readingPosition();
   await js(`showToolbar()`);
   assert.equal(await readingPosition(), atRest);

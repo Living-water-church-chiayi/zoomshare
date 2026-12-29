@@ -6,11 +6,12 @@ const path = require('node:path');
 
 // Ignore the narrow sharing toolbar, menus and full meeting windows. Native
 // helpers have already restricted the results to visible floating Zoom windows.
-function panelBounds(rows, toDip, displayArea, visibleParts) {
+function panelBounds(rows, toDip, displayArea, visibleParts, isFrame) {
   return rows.filter(row => Array.isArray(row) && row.length === 4 && row.every(Number.isSafeInteger))
     .map(([x, y, width, height]) => ({ x, y, width, height }))
     .map(raw => ({ raw, rect: toDip(raw) }))
     .filter(({ rect }) => {
+      if (isFrame?.(rect)) return false;
       const { width, height } = rect;
       if (width < 110 || height < 94) return false;
       if (width <= 480 && height >= width) return true;
@@ -26,15 +27,74 @@ function panelBounds(rows, toDip, displayArea, visibleParts) {
     .sort((a, b) => a.x - b.x || a.y - b.y || a.width - b.width || a.height - b.height);
 }
 
-function settledPanels(onChange, toDip, displayArea, visibleParts) {
+// A floating Zoom window may be the border around our own share. Compare all
+// four edges in logical coordinates, before splitting a mixed-DPI panel.
+// Retain recent positions briefly because the border can trail the animation.
+function shareFrameGuard() {
+  let recent = [];
+  const edges = r => [r.x, r.y, right(r), bottom(r)];
+  return ({ bounds, moving }) => {
+    const now = performance.now();
+    const current = edges(bounds);
+    recent = recent.filter(p => now - p.time < 1500 &&
+      !p.edges.every((edge,i) => edge === current[i]));
+    recent.push({ edges:current, time:now });
+    if (moving) return null;
+    return rect => {
+      const panel = edges(rect);
+      return recent.some(({edges: projection}) => {
+        // A few DIPs of inset or outset are normal. Wider shadows must
+        // surround the entire window with nearly uniform padding, including
+        // at earlier positions when the share layer is several polls late.
+        const gaps = [projection[0] - panel[0], projection[1] - panel[1],
+          panel[2] - projection[2], panel[3] - projection[3]];
+        const min = Math.min(...gaps), max = Math.max(...gaps);
+        return (min >= -12 && max <= 12) || (min >= 0 && max <= 48 && max - min <= 6);
+      });
+    };
+  };
+}
+
+function settledPanels(onChange, toDip, displayArea, visibleParts, readProjection) {
+  const guard = shareFrameGuard();
   let previous = null;
   let applied = '[]';
+  let history = [];
+  let blocked = null;
   return rows => {
     // A held mouse button or unavailable geometry breaks the stable sequence.
-    if (!Array.isArray(rows)) { previous = null; return 50; }
-    const panels = panelBounds(rows, toDip, displayArea, visibleParts);
+    if (!Array.isArray(rows)) {
+      previous = blocked = null;
+      history = [];
+      return 50;
+    }
+    const state = readProjection?.();
+    const isFrame = state && guard(state);
+    if (state?.moving) { previous = null; return 32; }
+    const panels = panelBounds(rows, toDip, displayArea, visibleParts, isFrame);
     const key = JSON.stringify(panels);
+    if (blocked && (key !== blocked.key || !state || !samePosition(state.bounds, blocked.bounds))) {
+      blocked = null;
+      history = [];
+    }
+    if (blocked) return 90;
     if (key === previous && key !== applied) {
+      // Last resort for unusual overlays: A/B/A/B followed by another A
+      // with the projection in exactly the same two places. Only suppress
+      // the repeating obstruction. Mouse input or a new geometry releases it.
+      if (state) {
+        const now = performance.now();
+        const { bounds } = state;
+        const [a,b,c,d] = history;
+        if (d && now - a.time < 4000 && key === a.key && key === c.key && b.key === d.key &&
+            samePosition(bounds, a.bounds) && samePosition(bounds, c.bounds) &&
+            samePosition(b.bounds, d.bounds) && !samePosition(bounds, b.bounds) &&
+            panels.some(panel => overlaps(panel, bounds))) {
+          blocked = { key, bounds };
+          return 90;
+        }
+        history = [...history.slice(-3), { key, bounds, time:now }];
+      }
       applied = key;
       onChange(panels);
     }
@@ -62,12 +122,12 @@ function windowsPanelParts(screen, raw, rect) {
   return parts;
 }
 
-function watchZoomPanels(directory, screen, onChange) {
+function watchZoomPanels(directory, screen, onChange, readProjection) {
   const windows = process.platform === 'win32';
   if (!windows && process.platform !== 'darwin') return () => {};
   const sample = settledPanels(onChange, bounds => windows ? screen.screenToDipRect(null, bounds) : bounds,
     bounds => screen.getDisplayMatching(bounds).workArea,
-    windows ? (raw, rect) => windowsPanelParts(screen, raw, rect) : null);
+    windows ? (raw, rect) => windowsPanelParts(screen, raw, rect) : null, readProjection);
   const executable = path.join(directory, windows ? 'zoom-windows.exe' : 'zoom-windows');
   const child = spawn(executable, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   const lines = createInterface({ input: child.stdout });
@@ -101,6 +161,7 @@ function watchZoomPanels(directory, screen, onChange) {
   return stop;
 }
 
+const samePosition = (a,b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 const right = r => r.x + r.width;
 const bottom = r => r.y + r.height;
 const overlaps = (a, b) => a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a);

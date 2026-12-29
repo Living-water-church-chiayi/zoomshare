@@ -461,7 +461,11 @@ function setBackground(url) {
       try { inset = photoBorderInsets(source, bounds); } catch { /* Keep the untrimmed source. */ }
       photoDimensions = { bounds, inset, frame: { ...defaultFrame, ...saved } };
       updatePhotoPreview();
-    }).catch(() => { /* Native cover remains available for unreadable edge pixels. */ });
+    }).catch(() => {
+      // A failed decode leaves light paper behind the white photo captions.
+      // Never clear a newer selection, or overwrite the file in saved settings.
+      if (layer.style.backgroundImage === current) setBackground('');
+    });
   }
   $('btnPickImage').textContent = hasBackground ? '更換照片' : '選擇照片';
 }

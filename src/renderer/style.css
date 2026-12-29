@@ -1019,6 +1019,8 @@ body:has(#worshipLayer:not(.hidden), #flowScreen:not(.hidden)) #coverUpdate { di
 }
 .toolbar.show, .toolbar:has(:focus-visible) { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
 .canvas:has(.worship-layer:not(.hidden), .flow-screen:not(.hidden)) ~ .toolbar { display: none; }
+/* Hide the whole bar while the modal owns focus, including pinned controls. */
+.toolbar[inert] { visibility: hidden; pointer-events: none; opacity: 0; }
 .toolbar button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .toolbar button {
   flex: 0 0 auto;
@@ -1616,6 +1618,7 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
   font: 500 var(--caption)/1.5 var(--ui); color: var(--primary); cursor: pointer;
   border: 0; border-radius: 10px; background: var(--primary-soft); overflow-wrap: anywhere;
 }
+#dailyLink #currentMaterial { text-wrap: balance; }
 #dailyLink strong { font-size: var(--body); color: var(--ink); }
 #dailyLink::after { content: '每日內容 ›'; margin-top: 3px; font-weight: 650; }
 #dailyLink:hover { box-shadow: 0 0 0 2px var(--primary); }

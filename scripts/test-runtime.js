@@ -998,6 +998,88 @@ test('only settled Zoom panel changes trigger reflow, using logical display coor
   assert.deepEqual(received.at(-1), [{x:640,y:40,width:640,height:392}]);
 });
 
+test('projector sharing does not chase its own Zoom outline, with or without a gallery', () => {
+  const { settledPanels, layoutAroundPanels } = require('../src/zoom-panels');
+  const display = { id: 1, workArea: { x:0, y:38, width:1728, height:1000 } };
+  const base = { cover:{ x:12, y:46, width:1136, height:639 }, host:{ x:1310, y:291, width:400, height:730 } };
+  for (const padding of [0, 3, 10, 24]) {
+    let pair = base;
+    const changes = [];
+    const sample = settledPanels(panels => {
+      pair = layoutAroundPanels(base, display, display, panels, 16/9);
+      changes.push(pair);
+    }, r => r, () => display.workArea, null, () => ({ bounds:pair.cover }));
+    function share(gallery) {
+      const {x,y,width,height} = pair.cover;
+      const outline = [x-padding, y-padding, width+2*padding, height+2*padding];
+      const rows = [[1360,50,320,180], [670,1015,396,28], outline, ...gallery];
+      sample(rows); sample(rows);
+    }
+    for (let i=0; i<12; i++) share([]);
+    assert.deepEqual(pair,base);
+    assert.equal(changes.length, 1, 'outline must not trigger repeated moves');
+    const gallery = [840,70,480,320];
+    const expected = layoutAroundPanels(base,display,display,[{x:840,y:70,width:480,height:320},
+      {x:1360,y:50,width:320,height:180}],16/9);
+    assert.notDeepEqual(expected,base);
+    for (let i=0; i<8; i++) share([gallery]);
+    assert.deepEqual(pair,expected);
+    const settled = changes.length;
+    share([gallery]);
+    assert.equal(changes.length,settled);
+    for (let i=0; i<8; i++) share([]);
+    assert.deepEqual(pair,base);
+  }
+});
+
+test('late share borders, animation samples and portrait DPI rounding leave real Zoom panels intact', () => {
+  const { settledPanels } = require('../src/zoom-panels');
+  let state = {bounds:{x:-1200,y:80,width:480,height:853}};
+  const results = [];
+  const sample = settledPanels(p => results.push(p),
+    r => Object.fromEntries(Object.entries(r).map(([k,v])=>[k,Math.round(v/1.5)])), null,
+    (raw,r) => [r], () => state);
+  const send = (...rows) => { sample(rows); sample(rows); };
+  const border = [-1804,116,728,1288];
+  const vertical = [-1810,120,360,910];
+  send(border,vertical);
+  assert.deepEqual(results, [[{x:-1207,y:80,width:240,height:607}]]);
+  state = {moving:true,bounds:{x:-1100,y:70,width:450,height:800}};
+  send([-1650,105,675,1200]);
+  assert.equal(results.length,1);
+  state = {bounds:{x:-900,y:60,width:405,height:720}};
+  send(border,[-1650,105,675,1200],[-1836,84,792,1352],vertical);
+  assert.equal(results.length,1);
+  send([-1350,90,608,1080],[-1150,90,608,1080]);
+  assert.deepEqual(results.at(-1),[{x:-767,y:60,width:405,height:720}]);
+  send();
+  assert.deepEqual(results.at(-1),[]);
+});
+
+test('a repeating unexpected overlay stops reflowing and a new panel or mouse drag releases the guard', () => {
+  const { settledPanels } = require('../src/zoom-panels');
+  const a = { x:10,y:40,width:1000,height:563 }, b = { x:10,y:700,width:512,height:288 };
+  let bounds = a;
+  const changes = [];
+  const sample = settledPanels(panels => {
+    changes.push(panels);
+    bounds = panels.length ? b : a;
+  }, r => r, null, null, () => ({bounds}));
+  function send(rows) { sample(rows); sample(rows); }
+  const panel = [[120,50,800,500]];
+  for (let i = 0; i < 18; i++) send(bounds === a ? panel : []);
+  assert.equal(changes.length,4);
+  assert.equal(bounds,a);
+  send([[230,60,800,500]]);
+  assert.equal(changes.length,5);
+  send([]);
+  for (let i = 0; i < 12; i++) send(bounds === a ? panel : []);
+  assert.equal(bounds,a);
+  sample(null);
+  send(panel);
+  assert.equal(bounds,b);
+});
+
 test('the auto-hiding Zoom share bar never triggers layout changes or prevents gallery dismissal', () => {
   const { settledPanels } = require('../src/zoom-panels');
   const changes = [];

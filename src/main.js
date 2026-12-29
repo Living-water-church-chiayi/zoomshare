@@ -2946,7 +2946,8 @@ function openHostWindow() {
   startHostPresenceRefresh();
   window.removeMenu();
   attachCoordinatedWindowLayoutEvents(window, 'host');
-  stopZoomWatch = watchZoomPanels(bundledBinDir(), screen, updateZoomPanels);
+  stopZoomWatch = watchZoomPanels(bundledBinDir(), screen, updateZoomPanels, () =>
+    usableWindow(mainWindow) && { bounds: mainWindow.getBounds(), moving: !!pairMotion || !!manualWindowDrag });
   applyCoordinatedWindowLayout('cover');
   window.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isTrustedRendererUrl(targetUrl, HOST_ENTRY_PATH)) event.preventDefault();
