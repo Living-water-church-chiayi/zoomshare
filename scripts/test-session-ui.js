@@ -223,7 +223,7 @@ async function run() {
   await js("$('softwareCheck').click()");
   await until("!$('softwareInstall').hidden");
   const originalInk = await js("getComputedStyle($('readingLines')).color");
-  assert.equal(await js("$('pinToolbar').checked"), true);
+  assert.equal(await js("$('pinToolbar').checked"), false);
   await js(`$('flowScreen').dataset.step = 'scripture';
     renderFlowPageContent({type:'scripture', verses:[{ch:1, v:1, text:'測試經文'}]})`);
   for (const [theme, accent] of Object.entries({pine:'rgb(35, 94, 80)', walnut:'rgb(131, 76, 46)', plum:'rgb(112, 72, 130)', ocean:'rgb(23, 89, 151)'})) {
@@ -319,6 +319,20 @@ async function run() {
   const weekly = JSON.stringify(history);
   await restart();
   assert.equal(await js("$('dateText').textContent"),'12/29');
+  const readingPosition = () => js(`document.querySelector('.overlay-bottom').getBoundingClientRect().top`);
+  const atRest = await readingPosition();
+  await js(`showToolbar()`);
+  assert.equal(await readingPosition(), atRest);
+  await until(`!$('toolbar').classList.contains('show')`);
+  assert.equal(await readingPosition(), atRest);
+  for (const pinned of [true,false]) {
+    await js(`openSettings(); $('pinToolbar').click()`);
+    await until(`cfg.pinToolbar===${pinned} && $('settingsSaveHint').textContent==='已儲存'`);
+    assert.equal(JSON.parse(fs.readFileSync(file)).pinToolbar,pinned);
+    await restart();
+    assert.deepEqual(await js(`openSettings();[cfg.pinToolbar,$('pinToolbar').checked]`),[pinned,pinned]);
+    await js(`closeSettings()`);
+  }
   const lines = () => js("Array.from($('readingLines').children, el => el.textContent)");
   await js("cfg.scheduleEnabled=true;applyCover(null)");
   assert.deepEqual(await lines(),['讀經進度待更新','《竭誠獻上》']);

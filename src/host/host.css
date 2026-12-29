@@ -141,34 +141,32 @@ footer > button { border: 1px solid var(--line); background: var(--paper); color
 .host-worship-countdown[data-tone="soon"] { color: #a24812; background: #ffe4cf; }
 .host-worship-countdown[data-tone="ending"] { color: #ad263e; background: #ffe0e6; }
 
-.host-tools, .stage-reader, #stageReopen, #pickHint {
+.host-tools, #stageReopen, #pickHint {
   font-size: calc(14px * var(--host-display-scale)); line-height: 1.55; overflow-wrap: anywhere;
 }
 .host-actions, .display-options, .host-actions label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .host-actions { margin-block: 9px; }
 .display-options { margin-left: auto; gap: 10px; }
 .host-actions label { flex-wrap: nowrap; white-space: nowrap; }
-.host-tools button, .host-actions select, .stage-reader button, #stageReopen {
+.host-tools button, .host-actions select, #stageReopen {
   border: 1px solid var(--line); background: var(--paper); color: var(--primary);
   min-height: 32px; padding: 4px 10px; border-radius: 9px; font: inherit; font-weight: 650;
 }
 .host-tools button:disabled { opacity: .55; cursor: default; }
-.host-tools button[aria-pressed=true], .stage-reader button[aria-pressed=true], #stageFinish {
+.host-tools button[aria-pressed=true] {
   color: white; background: var(--primary); border-color: transparent;
 }
-#stagePage { color: var(--primary); margin: 4px 0; font-weight: 750; }
-#stageFinish, #stageReopen { margin-top: 6px; }
 #pickHint { color: var(--primary); }
-.host-tools button:hover:enabled, .stage-reader button:hover, #stageReopen:hover { box-shadow: 0 0 0 2px var(--focus-ring); }
+.host-tools button:hover:enabled, #stageReopen:hover { box-shadow: 0 0 0 2px var(--focus-ring); }
 @media (prefers-reduced-motion: no-preference) {
-  .host-tools button, .stage-reader button { transition: transform .15s; }
-  .host-tools button:active, .stage-reader button:active { transform: scale(.97); }
+  .host-tools button { transition: transform .15s; }
+  .host-tools button:active { transform: scale(.97); }
 }
 .replace-reader { order: 5; max-width: 100%; border: 0; border-radius: 7px; background: var(--primary); color: white; padding: 6px; overflow-wrap: anywhere; }
 .replace-reader:hover { background: var(--primary-hover); }
 html { scroll-padding-top: 190px; }
 button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.host-tools button, .stage-reader button, .replace-reader { touch-action: manipulation; }
+.host-tools button, .replace-reader { touch-action: manipulation; }
 
 /* The reminder travels with the private clock, never with the projected slide. */
 .app-update, .update-tools {
@@ -245,10 +243,9 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .host-clock { display: block; font: 650 max(21px, calc(25px * var(--host-display-scale)))/1.15 system-ui; color: white; }
 .host-clock-bar .today-sharing { min-width: 0; margin: 0; padding: 0; align-items: center; gap: 2px 7px; }
 #todaySharingTitle { flex: none; }
-.host-worship-countdown, .stage-reader, #stageReopen, .host-clock-bar .app-update { margin-block: 8px; }
-.host-worship-countdown strong, .stage-reader, #stageReopen, #pickHint { font-size: var(--body); }
+.host-worship-countdown, #stageReopen, .host-clock-bar .app-update { margin-block: 8px; }
+.host-worship-countdown strong, #stageReopen, #pickHint { font-size: var(--body); }
 .host-worship-countdown small { font-size: var(--note); opacity: 1; }
-.stage-reader button { flex-grow: 1; }
 .host-clock-bar .all-online { margin: 0 calc(-1 * var(--gutter)); border: 0; border-radius: 0; }
 .host-clock-bar .all-online > summary {
   align-items: center; gap: 5px; min-height: 36px; padding: 4px var(--gutter);
@@ -310,11 +307,6 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .empty { grid-column: 1/-1; padding-block: 18px; }
 .today-sharing > span, .today-sharing > small { font-size: var(--note); font-weight: 600; }
 .today-sharing > strong { font-size: max(17px, calc(19px * var(--host-display-scale))); }
-/* Keep each assignment on a single row above the roster. */
-.reading-live .stage-reader:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.reading-live #stageFinish { margin: 0; flex: none; font-weight: 600; border-color: var(--line); color: var(--primary); background: var(--paper); }
-.reading-live #stagePage { font-weight: 600; }
-.article-focus { display: flex; flex-direction: column; }
 .article-focus #readingUnit { display: none; }
 .article-focus .host-tools.host-actions { margin-block: 0 6px; }
 .article-focus #serviceProgress { max-width: 100%; overflow-wrap: anywhere; }
@@ -355,11 +347,23 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
   color: var(--ink); background: var(--wash); border-bottom: 1px solid var(--line);
 }
 .eligible-group h3 small { color: var(--primary); }
-.eligible-list .candidate-button { scroll-margin-top: 3em; }
+.candidate-count { margin-left: 6px; font-weight: 500; color: var(--muted); font-size: var(--note); }
+.candidate-count:empty { display: none; }
 .service-group .eligible-list {
-  row-gap: 7px; max-height: clamp(136px, 100vh - var(--clock-height, 80px) - 365px, 45vh);
+  row-gap: 7px; max-height: var(--list-height, 45vh); scroll-padding-block: 3px;
   overflow-y: auto; scrollbar-width: thin; padding: 3px; margin-inline: -3px;
 }
+.more-candidates:not([hidden]) {
+  display: flex; align-items: center; justify-content: center; gap: 9px;
+  width: 100%; min-height: 32px; margin-top: 4px; padding: 4px 8px;
+  background: var(--primary-soft); color: var(--primary); border: 0; border-radius: 8px;
+  font-size: var(--body); font-weight: 650;
+}
+.more-candidates::after {
+  content: ''; width: 7px; height: 7px; margin-top: -4px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.more-candidates:hover { color: white; background: var(--primary); }
 @media (max-width: 360px) {
   .assignment-card.reading-card { gap: 2px 7px; padding-inline: 10px; }
 }

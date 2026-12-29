@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, screen, session, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, screen, session, powerSaveBlocker, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -21,6 +21,7 @@ const { manualReader } = require('./prayer-manual');
 const DevotionalDate = require('./devotional-date');
 const { DownloadProgress } = require('./download-progress');
 const { countdownState } = require('./worship-shared');
+const { watchZoomPanels, layoutAroundPanels } = require('./zoom-panels');
 
 // Keep the existing settings, cached media and host pairing across the display-name change.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
@@ -100,7 +101,7 @@ const DEFAULT_CONFIG = {
   musicVolume: 0.8,
   autoPlayMusic: true,
   preventLeftArrowWorship: true,
-  pinToolbar: true,
+  pinToolbar: false,
   videoQuality: 1080,
   preparationTime: '10:00',
   cacheKeepDays: 30,
@@ -1561,7 +1562,7 @@ function sanitizeConfig(input) {
     autoPlayMusic: value.autoPlayMusic !== false,
     preventLeftArrowWorship: value.preventLeftArrowWorship !== false,
     videoQuality,
-    pinToolbar: value.pinToolbar !== false,
+    pinToolbar: value.pinToolbar === true,
     preparationTime: DevotionalDate.preparationTime(value.preparationTime),
     cacheKeepDays: boundedInteger(value.cacheKeepDays, DEFAULT_CONFIG.cacheKeepDays, 0, 3650),
     fontFamily: boundedString(value.fontFamily, DEFAULT_CONFIG.fontFamily, 100),
@@ -2168,8 +2169,9 @@ function coordinatedWindowLayoutForState(area, coverBounds, hostBounds, driver =
     return { cover: coverBounds, host: hostBounds };
   }
 
-  let cover = clampBoundsToArea(coverBounds, inner);
-  let host = clampBoundsToArea(hostBounds, inner);
+  const coverSize = fitAspectSize(inner.width, inner.height, coverAspect, coverBounds.width);
+  const cover = coverInside ? coverBounds : clampBoundsToArea({ ...coverBounds, ...coverSize }, inner);
+  const host = hostInside ? hostBounds : clampBoundsToArea(hostBounds, inner);
   if (!rectsOverlap(cover, host)) return { cover, host };
 
   const moveHost = driver !== 'host';
@@ -2203,27 +2205,43 @@ function centeredBounds(area, currentBounds, width, height) {
 function setWindowMode(mode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mode !== 'mobile' && mode !== 'wide') throw new Error('視窗模式必須是 mobile 或 wide');
-  const bounds = mainWindow.getBounds();
-  const area = screen.getDisplayMatching(bounds).workArea;
-  if (mode === 'mobile') {
-    if (bounds.width > bounds.height) lastWideBounds = bounds;
-    const size = fitAspectSize(area.width, area.height, 9 / 16, Math.round(area.height * 9 / 16));
-    mainWindow.setMinimumSize(1, 1);
-    mainWindowAspectRatio = 9 / 16;
-    mainWindow.setAspectRatio(9 / 16);
-    mainWindow.setBounds(centeredBounds(area, bounds, size.width, size.height), process.platform === 'darwin');
-    mainWindow.setMinimumSize(Math.min(320, size.width), Math.min(560, size.height));
-    if (typeof applyCoordinatedWindowLayout === 'function') applyCoordinatedWindowLayout('cover');
+  const current = pairMotion?.layout.cover || mainWindow.getBounds();
+  const area = screen.getDisplayMatching(current).workArea;
+  const mobile = mode === 'mobile';
+  const aspect = mobile ? 9 / 16 : 16 / 9;
+  const avoiding = usableWindow(hostWindow) && !manualWindowDrag;
+  const hostBounds = avoiding && (pairMotion?.layout.host || hostWindow.getBounds());
+  const preferred = avoiding && zoomAdjustment && sameBounds(current, zoomAdjustment.cover) &&
+    sameBounds(hostBounds, zoomAdjustment.host) && sameBounds(area, zoomAdjustment.area) &&
+    sameBounds(screen.getDisplayMatching(zoomAdjustment.host).workArea, zoomAdjustment.hostArea)
+    ? zoomAdjustment.preferred : null;
+  // Do not save a temporary gallery-constrained width as the next cover size.
+  const bounds = preferred?.cover || current;
+  if (mobile && bounds.width > bounds.height) lastWideBounds = bounds;
+  const minimum = mobile ? { width: 320, height: 560 } : coverWindowMinimumSize(area);
+  const preferredWidth = lastWideBounds?.width || Math.max(bounds.width, minimum.width);
+  const size = mobile ? fitAspectSize(area.width, area.height, aspect, Math.round(area.height * aspect))
+    : coverWindowSizeForArea(area, preferredWidth);
+  const target = centeredBounds(area, bounds, size.width, size.height);
+  // Odd portrait widths round the centre to half a point. Keep a round trip
+  // from drifting one pixel on each return to the same landscape position.
+  if (!mobile && lastWideBounds && Math.abs(target.x - lastWideBounds.x) <= 1 &&
+      lastWideBounds.x >= area.x && lastWideBounds.x + size.width <= area.x + area.width) {
+    target.x = lastWideBounds.x;
+  }
+  if (avoiding) {
+    if (mainWindowAspectRatio === aspect) return;
+    mainWindowAspectRatio = aspect;
+    applyCoordinatedWindowLayout('cover', {
+      cover: target,
+      host: preferred?.host || hostBounds
+    });
     return;
   }
-
-  const minimum = coverWindowMinimumSize(area);
-  const preferredWidth = lastWideBounds ? lastWideBounds.width : Math.max(bounds.width, minimum.width);
-  const size = coverWindowSizeForArea(area, preferredWidth);
   mainWindow.setMinimumSize(1, 1);
-  mainWindowAspectRatio = 16 / 9;
-  mainWindow.setAspectRatio(16 / 9);
-  mainWindow.setBounds(centeredBounds(area, bounds, size.width, size.height), process.platform === 'darwin');
+  mainWindowAspectRatio = aspect;
+  mainWindow.setAspectRatio(aspect);
+  mainWindow.setBounds(target, process.platform === 'darwin');
   mainWindow.setMinimumSize(Math.min(minimum.width, size.width), Math.min(minimum.height, size.height));
   if (typeof applyCoordinatedWindowLayout === 'function') applyCoordinatedWindowLayout('cover');
 }
@@ -2238,7 +2256,7 @@ function normalizeWindowDragPoint(value) {
 }
 
 function startManualWindowDrag(point) {
-  if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!['win32','darwin'].includes(process.platform) || !mainWindow || mainWindow.isDestroyed()) return;
   const normalized = normalizeWindowDragPoint(point);
   if (!normalized) return;
   const bounds = mainWindow.getBounds();
@@ -2251,13 +2269,18 @@ function startManualWindowDrag(point) {
 }
 
 function moveManualWindowDrag(point) {
-  if (process.platform !== 'win32' || !manualWindowDrag || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!manualWindowDrag || !mainWindow || mainWindow.isDestroyed()) return;
   const normalized = normalizeWindowDragPoint(point);
   if (!normalized) return;
   const dx = normalized.x - manualWindowDrag.lastPoint.x;
   const dy = normalized.y - manualWindowDrag.lastPoint.y;
   if (dx || dy) {
     const bounds = mainWindow.getBounds();
+    if (process.platform === 'darwin') {
+      mainWindow.setPosition(Math.round(bounds.x + dx), Math.round(bounds.y + dy), false);
+      manualWindowDrag.lastPoint = normalized;
+      return;
+    }
     mainWindow.setAspectRatio(0);
     try {
       mainWindow.setBounds({
@@ -2498,7 +2521,12 @@ let mainWindowAspectRatio = 16 / 9;
 let hostPresenceRefreshTimer = null;
 let coordinatedWindowLayoutTimer = null;
 let raisingWindowPair = false;
+let dismissedCompanion = null;
 let applyingCoordinatedWindowLayout = false;
+let pairMotion = null;
+let zoomPanels = [];
+let zoomAdjustment = null;
+let stopZoomWatch = null;
 const HOST_PRESENCE_REFRESH_INTERVAL_MS = 60_000;
 const COORDINATED_WINDOW_LAYOUT_DEBOUNCE_MS = 120;
 
@@ -2507,11 +2535,11 @@ function usableWindow(window) {
 }
 
 function sameBounds(first, second) {
-  return first && second &&
-    first.x === second.x &&
-    first.y === second.y &&
-    first.width === second.width &&
-    first.height === second.height;
+  // Win32 rounds fractional physical pixels at 125% and 150%. A one-DIP
+  // round trip must not replace the user's saved position with the detour.
+  const tolerance = process.platform === 'win32' ? 1 : 0;
+  return first && second && ['x', 'y', 'width', 'height'].every(key =>
+    Math.abs(first[key] - second[key]) <= tolerance);
 }
 
 function setBoundsIfChanged(window, bounds, animate) {
@@ -2526,46 +2554,98 @@ function clearCoordinatedWindowLayoutTimer() {
   coordinatedWindowLayoutTimer = null;
 }
 
-function applyCoordinatedWindowLayout(driver = 'cover') {
+function updateZoomPanels(panels) {
+  zoomPanels = panels;
+  // The monitor already waits for a settled position and mouse release.
+  clearCoordinatedWindowLayoutTimer();
+  applyCoordinatedWindowLayout('cover');
+}
+
+function stopPairMotion() {
+  if (!pairMotion) return;
+  clearTimeout(pairMotion.timer);
+  const finish = pairMotion.finish;
+  pairMotion = null;
+  finish();
+}
+
+function moveWindowPair(layout, mainMinimum, animate) {
+  if (pairMotion && sameBounds(pairMotion.layout.cover, layout.cover) && sameBounds(pairMotion.layout.host, layout.host)) return;
+  stopPairMotion();
+  const cover = mainWindow, host = hostWindow;
+  const start = {cover:cover.getBounds(),host:host.getBounds()};
+  const finish = () => {
+    if (usableWindow(cover)) {
+      cover.setAspectRatio(mainWindowAspectRatio);
+      cover.setMinimumSize(Math.min(mainMinimum.width, layout.cover.width), Math.min(mainMinimum.height, layout.cover.height));
+    }
+    if (usableWindow(host)) host.setMinimumSize(Math.min(320, layout.host.width), Math.min(420, layout.host.height));
+  };
+  const settings = systemPreferences.getAnimationSettings();
+  const smooth = animate && !settings.prefersReducedMotion && settings.shouldRenderRichAnimation !== false;
+  const motion = {layout,finish,timer:null};
+  pairMotion = motion;
+  cover.setMinimumSize(1, 1);
+  host.setMinimumSize(1, 1);
+  cover.setAspectRatio(0);
+  const begin = performance.now();
+  const frame = () => {
+    if (pairMotion !== motion) return;
+    if (!usableWindow(cover) || !usableWindow(host) || manualWindowDrag) return stopPairMotion();
+    const elapsed = performance.now() - begin;
+    const t = smooth ? Math.min(1, (elapsed + 8) / 200) : 1;
+    const progress = 1 - (1 - t) ** 3;
+    for (const [key, win] of [['cover',cover],['host',host]]) {
+      const from = start[key], to = layout[key];
+      const value = prop => Math.round(from[prop] + (to[prop] - from[prop]) * progress);
+      const bounds = t === 1 ? to : {x:value('x'),y:value('y'),width:value('width'),height:value('height')};
+      setBoundsIfChanged(win, bounds, false);
+    }
+    if (t === 1) return stopPairMotion();
+    motion.timer = setTimeout(frame, Math.max(1, 16 - (performance.now() - begin - elapsed)));
+  };
+  frame();
+}
+
+function applyCoordinatedWindowLayout(driver = 'cover', modeLayout = null) {
   if (applyingCoordinatedWindowLayout || manualWindowDrag) return;
   if (!usableWindow(mainWindow) || !usableWindow(hostWindow)) return;
-  const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
-  const currentCover = mainWindow.getBounds();
-  const currentHost = hostWindow.getBounds();
-  const layout = coordinatedWindowLayoutForState(area, currentCover, currentHost, driver, mainWindowAspectRatio);
+  // A new request must use the previous destination for layout calculations,
+  // while the replacement animation starts at the actual on-screen positions.
+  const currentCover = pairMotion?.layout.cover || mainWindow.getBounds();
+  const currentHost = pairMotion?.layout.host || hostWindow.getBounds();
+  const display = screen.getDisplayMatching(currentCover);
+  const hostDisplay = screen.getDisplayMatching(currentHost);
+  const area = display.workArea;
+  // Start from the user's last placement, so moving a panel away restores
+  // available space and repeated adjustments never progressively shrink text.
+  const restore = zoomAdjustment && sameBounds(currentCover, zoomAdjustment.cover) &&
+    sameBounds(currentHost, zoomAdjustment.host) && mainWindowAspectRatio === zoomAdjustment.aspect &&
+    sameBounds(area, zoomAdjustment.area) && sameBounds(hostDisplay.workArea, zoomAdjustment.hostArea);
+  const preferred = modeLayout || (restore ? zoomAdjustment.preferred : { cover: currentCover, host: currentHost });
+  const base = display.id === hostDisplay.id
+    ? coordinatedWindowLayoutForState(area, preferred.cover, preferred.host, driver, mainWindowAspectRatio)
+    : preferred;
+  const layout = layoutAroundPanels(base, display, hostDisplay, zoomPanels, mainWindowAspectRatio);
+  const wasAdjusted = Boolean(zoomAdjustment);
+  zoomAdjustment = layout === base ? null : {
+    ...layout, preferred: base, aspect: mainWindowAspectRatio, area, hostArea: hostDisplay.workArea
+  };
   if (sameBounds(currentCover, layout.cover) && sameBounds(currentHost, layout.host)) return;
-  const animate = process.platform === 'darwin';
+  const animate = Boolean(modeLayout || zoomAdjustment || wasAdjusted || pairMotion);
   const mainMinimum = mainWindowAspectRatio < 1
     ? { width: 320, height: 560 }
     : coverWindowMinimumSize(area);
-  const hostMinimum = { width: 320, height: 420 };
-
   applyingCoordinatedWindowLayout = true;
   try {
-    mainWindow.setMinimumSize(1, 1);
-    hostWindow.setMinimumSize(1, 1);
-    mainWindow.setAspectRatio(0);
-    try {
-      setBoundsIfChanged(mainWindow, layout.cover, animate);
-    } finally {
-      mainWindow.setAspectRatio(mainWindowAspectRatio);
-    }
-    setBoundsIfChanged(hostWindow, layout.host, animate);
-    mainWindow.setMinimumSize(
-      Math.min(mainMinimum.width, layout.cover.width),
-      Math.min(mainMinimum.height, layout.cover.height)
-    );
-    hostWindow.setMinimumSize(
-      Math.min(hostMinimum.width, layout.host.width),
-      Math.min(hostMinimum.height, layout.host.height)
-    );
+    moveWindowPair(layout, mainMinimum, animate);
   } finally {
     applyingCoordinatedWindowLayout = false;
   }
 }
 
 function scheduleCoordinatedWindowLayout(driver = 'cover') {
-  if (applyingCoordinatedWindowLayout || manualWindowDrag) return;
+  if (applyingCoordinatedWindowLayout || manualWindowDrag || pairMotion) return;
   if (!usableWindow(mainWindow) || !usableWindow(hostWindow)) return;
   clearCoordinatedWindowLayoutTimer();
   coordinatedWindowLayoutTimer = setTimeout(() => {
@@ -2587,13 +2667,21 @@ function raiseWindowPair(focused) {
   const companion = focused === mainWindow ? hostWindow : focused === hostWindow ? mainWindow : null;
   if (!companion || companion.isDestroyed()) return;
   raisingWindowPair = true;
+  // AppKit can make a restored window key after restore() has returned.
+  // Keep the companion non-key for this restore only, without a delayed
+  // focus() that could pull the user back from another application.
+  const passiveRestore = companion.isMinimized() && process.platform === 'darwin' && companion.isFocusable();
   try {
+    if (passiveRestore) companion.setFocusable(false);
     if (companion.isMinimized()) companion.restore();
-    companion.showInactive();
+    if (!companion.isVisible()) companion.showInactive();
     companion.moveTop();
     focused.moveTop();
     if (!focused.isFocused()) focused.focus();
   } finally {
+    if (passiveRestore) setImmediate(() => {
+      if (!companion.isDestroyed()) companion.setFocusable(true);
+    });
     raisingWindowPair = false;
   }
 }
@@ -2604,7 +2692,23 @@ function attachCoordinatedWindowLayoutEvents(window, driver) {
   window.on('resize', schedule);
   window.on('moved', schedule);
   window.on('resized', schedule);
-  window.on('focus', () => raiseWindowPair(window));
+  window.on('restore', schedule);
+  // Minimizing one of the two windows can automatically focus the other.
+  // Don't undo the user's minimize. An explicit click still recalls it.
+  const dismissed = () => { dismissedCompanion = {window, at:performance.now()}; };
+  window.on('minimize', dismissed);
+  window.on('hide', dismissed);
+  window.on('focus', () => {
+    const dismissed = dismissedCompanion;
+    dismissedCompanion = null;
+    if (dismissed && dismissed.window !== window && performance.now() - dismissed.at < 800) return;
+    raiseWindowPair(window);
+  });
+  // Clicking an already focused projection won't emit another focus event.
+  // Keep the original click and the keyboard target on the projection.
+  if (driver === 'cover') window.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseDown' && mouse.button === 'left') raiseWindowPair(window);
+  });
 }
 
 function pointInsideBounds(point, bounds) {
@@ -2842,6 +2946,7 @@ function openHostWindow() {
   startHostPresenceRefresh();
   window.removeMenu();
   attachCoordinatedWindowLayoutEvents(window, 'host');
+  stopZoomWatch = watchZoomPanels(bundledBinDir(), screen, updateZoomPanels);
   applyCoordinatedWindowLayout('cover');
   window.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isTrustedRendererUrl(targetUrl, HOST_ENTRY_PATH)) event.preventDefault();
@@ -2859,6 +2964,11 @@ function openHostWindow() {
   });
   window.on('closed', () => {
     if (hostWindow !== window) return;
+    stopZoomWatch?.();
+    stopPairMotion();
+    stopZoomWatch = null;
+    zoomPanels = [];
+    zoomAdjustment = null;
     appUpdates.hostClosed();
     hostWindow = null;
     clearCoordinatedWindowLayoutTimer();
@@ -2998,6 +3108,7 @@ app.whenReady().then(async () => {
   configureRendererPermissions(session.defaultSession);
   DevotionalDate.configure((await readConfig()).preparationTime);
   presenceManager.on('state', sendPresenceState);
+  screen.on('display-metrics-changed', () => scheduleCoordinatedWindowLayout('cover'));
   // Only the initial check can relaunch. Verification and manual retries never
   // restart the app or interrupt a projection.
   if (storageStartup && !storageStartup.legacy && await presenceManager.start(true) === 'restarting') return;

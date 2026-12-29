@@ -68,7 +68,7 @@ jobs:
           if ($exe.VersionInfo.FileVersion -ne $expectedVersion) {
             throw "Packaged version $($exe.VersionInfo.FileVersion) does not match $expectedVersion"
           }
-          foreach ($helper in 'yt-dlp.exe','deno.exe','ffmpeg.exe','ffprobe.exe') {
+          foreach ($helper in 'yt-dlp.exe','deno.exe','ffmpeg.exe','ffprobe.exe','zoom-windows.exe') {
             if (-not (Test-Path -LiteralPath (Join-Path $appDir "resources\bin\$helper"))) {
               throw "Packaged helper is missing: $helper"
             }
@@ -113,7 +113,7 @@ jobs:
             echo "Expected universal executable, got: $architectures"
             exit 1
           }
-          for helper in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player; do
+          for helper in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player zoom-windows; do
             test -f "$app_dir/Contents/Resources/bin/$helper" || {
               echo "Packaged helper is missing: $helper"
               exit 1

@@ -376,12 +376,56 @@ async function run() {
     assignment: document.querySelector('#scriptureAssignments strong').textContent,
     clock: document.getElementById('hostClock').textContent
   }))()`);
-  for (const ids of [pools.scripture, pools.utmost]) {
-    assert.ok(!ids.includes('sharer'), 'sharer leaked into a reading pool');
-    assert.equal(ids.at(-1), 'staff', 'staff must follow eligible non-staff readers');
-  }
+  assert.deepEqual(pools.utmost, ['utmost','lay','staff']);
+  assert.deepEqual(pools.scripture, ['utmost','lay','staff','reader'], 'a pick must count immediately, even before saving');
+  const synced = await evaluate(`(() => {
+    const ids = () => Array.from($('scriptureEligibleList').children, el => el.dataset.memberId);
+    const candidate = $('scriptureEligibleList').firstChild;
+    candidate.focus({preventScroll:true});
+    const draft = { scripture:['reader'], utmost:[] };
+    const initial = currentState.assignmentStats;
+    const pending = { ...initial, countedAssignment:initial.currentAssignment, currentAssignment:draft };
+    renderState({ ...currentState, assignmentStats:pending });
+    const waiting = ids();
+    const saved = { ...initial, currentAssignment:draft, memberStats:{reader:{totalCount:1,readYesterday:false}} };
+    renderState({ ...currentState, assignmentStats:saved });
+    const result = [waiting, ids(), $('scriptureEligibleList').lastChild.title, document.activeElement === candidate];
+    $('scriptureAssignments').firstChild.querySelector('.clear-assignment').click();
+    result.push(ids(), $('scriptureEligibleList').firstChild.title);
+    $('undoPick').click();
+    result.push(ids());
+    return result;
+  })()`);
+  assert.deepEqual(synced, [pools.scripture, pools.scripture, '王小明 · 本週閱讀 1 次', true,
+    ['reader','utmost','lay','staff'], '王小明 · 本週閱讀 0 次', pools.scripture]);
   assert.equal(pools.assignment, '王小明', 'legacy host settings must not clear a reading assignment');
   assert.ok(pools.scripture.includes('reader') && pools.scripture.includes('utmost'), 'legacy host settings must not exclude readers');
+  await resizeHost(350, 640);
+  const hint = await evaluate(`(async () => {
+    const original = currentState;
+    const extra = Array.from({length:18}, (_, i) => ({...original.roster[0], name:'同工' + i, memberId:'demo' + i, aliases:[], order:100+i}));
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const list = $('scriptureEligibleList'), more = list.nextElementSibling;
+    const initial = more.hidden;
+    renderState({...original, roster:[...original.roster,...extra], snapshot:{...original.snapshot, participants:[...original.snapshot.participants,
+      ...extra.map(r => ({sessionId:r.memberId, displayName:r.name}))]}});
+    window.scrollTo(0,0);
+    await frame();
+    const bottom = list.getBoundingClientRect().bottom;
+    const shown = [...list.children].filter(el => el.getBoundingClientRect().bottom <= bottom + 1).length;
+    const result = [initial, list.children.length, shown, more.textContent, more.getBoundingClientRect().bottom <= innerHeight && !more.hidden];
+    more.click();
+    result.push(list.scrollTop > 0);
+    list.scrollTop = list.scrollHeight;
+    await frame();
+    result.push(more.hidden);
+    renderState(original);
+    await frame();
+    return result;
+  })()`);
+  assert.ok(hint[2] >= 6, `Not enough visible candidates with four assignments: ${hint}`);
+  assert.deepEqual(hint, [true, 22, hint[2], `下方還有 ${22 - hint[2]} 位`, true, true, true]);
+  await resizeHost(340, 460);
   assert.equal(await window.webContents.executeJavaScript(`document.getElementById('todayHost')`), null);
   assert.match(pools.clock, /\d{2}:\d{2}:\d{2}/);
   const staffLabels = await window.webContents.executeJavaScript(`document.getElementById('consoleView').textContent.includes('全職同工')`);
@@ -390,9 +434,13 @@ async function run() {
     date: today, step: 'scripture', locked: today, page: 1, pages: 2, readers: [1,2], paragraphs: [],
     video: '已備妥', scripture: '約翰一書 1:1–2:6', material: '竭誠獻上', stale: [], warnings: []
   };
+  await evaluate(`$('scriptureEligibleList').firstChild.focus({preventScroll:true})`);
   window.webContents.send('stage:state', { ...stage, readers: [1], nextReader: 1 });
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.equal(await evaluate("$('scriptureAssignments').querySelector('.reading-continues').getAttribute('aria-description')"), '下一頁續讀');
+  assert.ok(await evaluate("!$('stageReader') && !$('stagePage') && !$('stageFinish')"), 'no duplicate page row');
+  assert.doesNotMatch(await evaluate("$('consoleView').innerText"), /經文 · 第/);
+  assert.ok(await evaluate("document.activeElement === $('scriptureEligibleList').firstChild"), 'projection should preserve candidate focus');
   window.webContents.send('stage:state', stage);
   await new Promise(resolve => setTimeout(resolve, 80));
   const results = await window.webContents.executeJavaScript(`(() => {
@@ -427,7 +475,7 @@ async function run() {
   })()`);
   assert.deepEqual(results,[1, null, pools.scripture.length, '林平安', true, 'step', 'true', ['utmost','reader'], ['reader','utmost'],
     ['utmost','reader'], '', ['reader','utmost'], true, true]);
-  assert.doesNotMatch(await evaluate(`$('consoleView').textContent + Array.from(document.querySelectorAll('[title],[aria-label]'),
+  assert.doesNotMatch(await evaluate(`Array.from(document.querySelectorAll('.assignment-grid, .host-tools'), el => el.textContent).join(' ') + Array.from(document.querySelectorAll('[title],[aria-label]'),
     el => el.title + el.getAttribute('aria-label')).join(' ')`), /(?:第\s*)?[一二三四0-9]\s*位|下一位/);
   window.webContents.send('stage:state', { ...stage, step: 'cover', locked: '', page: 0 });
   await new Promise(resolve => setTimeout(resolve, 80));

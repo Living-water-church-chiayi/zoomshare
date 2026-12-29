@@ -36,7 +36,8 @@ async function run() {
   });
   async function key(code, windowsVirtualKeyCode) {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
-      type, key: code === 'Space' ? ' ' : code, code, windowsVirtualKeyCode
+      type, key: code === 'Space' ? ' ' : code, code, windowsVirtualKeyCode,
+      ...(code === 'Enter' && type === 'keyDown' ? { text: '\r' } : {})
     });
   }
   async function until(expression) {
@@ -136,6 +137,16 @@ async function run() {
     await js('video.currentTime = 6.8');
     await until('jumps === 1 && video.paused');
     assert.equal(await js("getComputedStyle($('toolbar')).display"), 'none');
+    for (const width of [312, 355, 391, 537]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:Math.round(width*9/16),deviceScaleFactor:1,mobile:false});
+      await js(`showToolbar(); $('wPreviewHint').textContent='播完進入經文'`);
+      assert.ok(await js(`(() => {
+        const box = id => $(id).getBoundingClientRect();
+        return box('wBackTop').bottom <= box('worshipControls').top && box('wPreviewHint').height <= 18 &&
+          box('wTryOut').right <= box('wReturn').left && $('worshipControls').scrollWidth <= $('worshipControls').clientWidth;
+      })()`), `Worship controls at ${width}px beside a gallery`);
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
     await js(`
       stopWorshipPlayback();
       flowStep = 'cover';
@@ -158,9 +169,31 @@ async function run() {
     [7, '保留其他變更', true, true]);
     await key('Escape', 27);
     assert.equal(await js('document.activeElement.id'), 'btnSettings');
+    await js(`
+      setFlowVisible(false);
+      let otherClicks = 0;
+      $('toolbar').addEventListener('click', () => otherClicks++);
+      cfg.musicUrl = 'local-test';
+      musicDesired = musicPlaying = true;
+      setMusicSwitchState(true);
+    `);
+    await key('Space', 32);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Space', key: ' ', windowsVirtualKeyCode: 32, autoRepeat: true });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Space', key: ' ', windowsVirtualKeyCode: 32 });
+    assert.deepEqual(await js(`[otherClicks, !!musicFadeTimer, $('btnMusic').querySelector('i').textContent]`), [0, true, 'OFF']);
+    await js(`$('btnFlowNext').focus()`);
+    await key('Space', 32);
+    assert.deepEqual(await js(`[otherClicks, !!musicFadeTimer, $('btnMusic').querySelector('i').textContent]`), [0, false, 'ON']);
+    await js(`$('btnHost').focus()`);
+    await key('Space', 32);
+    await until('!musicPlaying && !musicFadeTimer');
+    assert.equal(await js('otherClicks'), 0);
+    assert.equal(await js('document.activeElement.id'), 'btnHost');
+    await key('Enter', 13);
+    assert.equal(await js('otherClicks'), 1, 'Enter should activate the focused toolbar button');
     await js(`$('flowScreen').dataset.step = 'scripture'; setFlowVisible(true); $('flowNextPage').focus();`);
     assert.equal(await js("getComputedStyle(document.querySelector('.flow-footer')).opacity"), '1');
-    console.log('PASS worship marker previews, cancellation, playback, focus and invalid settings');
+    console.log('PASS cover Space, focus and Enter, worship marker previews, cancellation, playback and invalid settings');
   } finally {
     win.destroy();
     fs.rmSync(dir, { recursive: true, force: true });

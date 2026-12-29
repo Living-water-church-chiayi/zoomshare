@@ -37,6 +37,18 @@ test('Utmost gives two readers an exact handoff inside a long first paragraph', 
   assert.equal(segments[1].characters, 97);
 });
 
+test('Utmost balances both turns across a long paragraph and a shorter neighbour', () => {
+  // Sentence lengths from December 29. The nearest sentence end to 532 / 2 is at 252.
+  const long = [45,46,53,27,24,25,32,39,47,32].map(n => '甲'.repeat(n) + '。').join('');
+  const short = '乙'.repeat(162) + '。';
+  for (const paragraphs of [[long, short], [short, long]]) {
+    const readers = utmostReadingSegments(paragraphs.join('\n\n')).filter(part => part.active);
+    assert.deepEqual(readers.map(r => r.characters), paragraphs[0] === long ? [252, 280] : [253, 279]);
+    assert.equal(readers.flatMap(r => r.texts).join(''), paragraphs.join(''));
+    assert.equal(paragraphs[readers[0].endParagraph - 1][readers[0].stopOffset - 1], '。');
+  }
+});
+
 test('Utmost keeps comparable paragraphs whole and excludes the heading and verse', () => {
   const text = '今天一起安靜。'.repeat(30);
   const slots = utmostReadingSegments(text + '\n\n' + text);

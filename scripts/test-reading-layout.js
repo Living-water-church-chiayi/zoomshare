@@ -10,6 +10,7 @@ const rendererEntry = path.join(projectRoot, 'src', 'renderer', 'index.html');
 const rendererSource = fs.readFileSync(path.join(projectRoot, 'src', 'renderer', 'app.js'), 'utf8');
 const coverViewports = [
   { width: 480, height: 270 },
+  { width: 537, height: 302 },
   { width: 640, height: 360 },
   { width: 960, height: 540 },
   { width: 1280, height: 720 },
@@ -795,6 +796,7 @@ function verifyCoverMetrics(metrics, expectedViewport) {
   assert.ok(metrics.longContent.labelScrollWidth <= metrics.longContent.labelClientWidth + 1, `${label}: long scripture label overflows horizontally`);
   assert.ok(metrics.longContent.gap > 0, `${label}: long scripture card overlaps the title`);
   const toolbar = metrics.toolbar;
+  assert.ok(visual.cardBottom <= toolbar.rect.top, `${label}: cover toolbar overlaps the devotional`);
   const firstButton = toolbar.buttonRects[0];
   const closeButton = toolbar.buttonRects.find((rect) => rect.id === 'btnClose');
   assert.ok(firstButton && closeButton, `${label}: toolbar buttons are missing`);

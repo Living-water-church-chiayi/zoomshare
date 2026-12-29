@@ -73,10 +73,6 @@
           <div><strong id="hostWorshipLabel">敬拜倒數</strong><small id="hostWorshipHint">至設定出點</small></div>
           <span id="hostWorshipRemaining" class="host-worship-remaining" role="timer" aria-labelledby="hostWorshipLabel"></span>
         </div>
-        <div id="stageReader" class="stage-reader" hidden>
-          <div id="stagePage"></div>
-          <button id="stageFinish" type="button" hidden>完成並回封面</button>
-        </div>
         <button id="stageReopen" type="button" hidden>回到朗讀最後一頁</button>
       </div>
       <div id="notice" class="notice hidden" role="alert"></div>
@@ -97,8 +93,9 @@
           <div id="scriptureAssignments" class="assignment-grid"></div>
         </div>
         <div class="eligible-group">
-          <h3><span>選擇同工</span><small id="scriptureTargetSummary" aria-live="polite"></small></h3>
+          <h3><span>選擇同工<span class="candidate-count"></span></span><small id="scriptureTargetSummary" aria-live="polite"></small></h3>
           <div id="scriptureEligibleList" class="eligible-list"></div>
+          <button class="more-candidates" type="button" aria-controls="scriptureEligibleList" hidden></button>
         </div>
       </section>
 
@@ -108,8 +105,9 @@
           <div id="utmostAssignments" class="assignment-grid"></div>
         </div>
         <div class="eligible-group">
-          <h3><span>選擇同工</span><small id="utmostTargetSummary" aria-live="polite"></small></h3>
+          <h3><span>選擇同工<span class="candidate-count"></span></span><small id="utmostTargetSummary" aria-live="polite"></small></h3>
           <div id="utmostEligibleList" class="eligible-list"></div>
+          <button class="more-candidates" type="button" aria-controls="utmostEligibleList" hidden></button>
         </div>
       </section>
 

@@ -195,7 +195,54 @@ function setupDisplayOption(id, apply) {
   };
 }
 
+function setupCandidateList(kind) {
+  const list = $(kind + 'EligibleList');
+  const group = $(kind + 'Group');
+  const more = group.querySelector('.more-candidates');
+  const count = group.querySelector('.candidate-count');
+  function below() {
+    if (list.scrollHeight - list.clientHeight - list.scrollTop <= 1) return [];
+    const bottom = list.getBoundingClientRect().bottom;
+    return [...list.children].filter(item => item.getBoundingClientRect().bottom > bottom + 1);
+  }
+  function updateHint() {
+    const remaining = below().length;
+    more.hidden = !remaining;
+    const hint = `下方還有 ${remaining} 位`;
+    if (remaining && more.textContent !== hint) more.textContent = hint;
+  }
+  function fit() {
+    if (!list.clientWidth) return;
+    const total = list.querySelectorAll('.candidate-button').length;
+    const label = total ? `${total} 位` : '';
+    if (count.textContent !== label) count.textContent = label;
+    // Use the list's normal position in the document, so scrolling down to
+    // settings doesn't expand the list and push those controls out of reach.
+    const top = list.getBoundingClientRect().top + window.scrollY;
+    const available = innerHeight - top - 8;
+    const content = list.lastElementChild?.getBoundingClientRect().bottom - list.getBoundingClientRect().top + list.scrollTop + 3;
+    const reserve = total && content > available ? 40 : 0;
+    list.style.setProperty('--list-height', `${Math.max(136, available - reserve)}px`);
+    updateHint();
+  }
+  more.onclick = () => {
+    const next = below()[0];
+    if (!next) return;
+    list.scrollTop += next.getBoundingClientRect().top - list.getBoundingClientRect().top - 3;
+    if (!next.disabled) next.focus({ preventScroll: true });
+    updateHint();
+  };
+  list.addEventListener('scroll', updateHint, { passive: true });
+  const observer = new ResizeObserver(fit);
+  for (const node of document.querySelectorAll('.host-clock-bar, .host-actions, #notice, #pickHint')) observer.observe(node);
+  observer.observe(group.querySelector('.assignment-group'));
+  observer.observe(group.querySelector('.eligible-group h3'));
+  new MutationObserver(fit).observe(list, { childList: true });
+  window.addEventListener('resize', fit);
+}
+
 function setupConsole() {
+  for (const kind of ['scripture', 'utmost']) setupCandidateList(kind);
   $('showScripture').onclick = () => showService('scripture');
   $('showUtmost').onclick = () => showService('utmost');
   // Account for live cues and updates when tabbing through a short window.
@@ -231,7 +278,6 @@ function setupConsole() {
     event.preventDefault();
     $(event.shiftKey || key === 'y' ? 'redoPick' : 'undoPick').click();
   });
-  $('stageFinish').onclick = () => window.hostApi.stageAction('finish');
   $('stageReopen').onclick = () => window.hostApi.stageAction('reopen');
   function receive(stage) {
     if (!stage) return;
@@ -282,9 +328,7 @@ function renderConsole() {
   showService(serviceKind);
   const kind = stage?.step;
   const reading = ['scripture','utmost'].includes(kind) && stage.page > 0 && !rest;
-  $('consoleView').classList.toggle('reading-live', reading);
   $('stageReopen').hidden = !stage?.recover;
-  $('stageReader').hidden = !reading;
   if (!reading) { lastPage = ''; return; }
   const segments = kind === 'scripture' ? currentScriptureSegments : runs;
   const slots = segments.map((segment, i) => {
@@ -301,7 +345,6 @@ function renderConsole() {
   const currentIndex = active ?? slots[0];
   if (currentIndex !== undefined) readingSlot = slotOf(currentIndex);
   lastPage = page;
-  $('stagePage').textContent = (kind === 'scripture' ? '經文 · ' : '投影中 · ') + '第 ' + stage.page + ' / ' + stage.pages + ' 頁';
   const current = segments[currentIndex];
   const continues = current && stage.page < stage.pages && (stage.nextReader
     ? stage.nextReader > readingSlot && stage.nextReader <= (current.last ?? readingSlot) + 1
@@ -319,6 +362,5 @@ function renderConsole() {
       button.setAttribute('aria-description', '下一頁續讀');
     }
   }
-  $('stageFinish').hidden = kind !== 'utmost' || stage.page !== stage.pages;
 }
 

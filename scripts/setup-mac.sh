@@ -141,6 +141,12 @@ xcrun --sdk macosx swiftc -swift-version 5 -O \
 require_arch "$NATIVE_AUDIO_ARM64" "arm64"
 require_arch "$NATIVE_AUDIO_X64" "x86_64"
 
+for arch in arm64 x86_64; do
+  xcrun --sdk macosx swiftc -swift-version 5 -O -target "$arch-apple-macos12.0" \
+    "$PROJECT_ROOT/native/macos/zoom-windows.swift" -o "$TMP_DIR/zoom-windows-$arch"
+done
+lipo -create "$TMP_DIR/zoom-windows-arm64" "$TMP_DIR/zoom-windows-x86_64" -output "$STAGE/zoom-windows"
+
 cp "$YT_DLP_DOWNLOAD" "$STAGE/yt-dlp_macos"
 lipo -create "$TMP_DIR/deno-arm64/deno" "$TMP_DIR/deno-x64/deno" -output "$STAGE/deno"
 lipo -create "$FFMPEG_ARM64_DOWNLOAD" "$FFMPEG_X64_DOWNLOAD" -output "$STAGE/ffmpeg"
@@ -148,12 +154,14 @@ lipo -create "$FFPROBE_ARM64_DOWNLOAD" "$FFPROBE_X64_DOWNLOAD" -output "$STAGE/f
 lipo -create "$NATIVE_AUDIO_ARM64" "$NATIVE_AUDIO_X64" -output "$STAGE/lingxiu-audio-player"
 
 xattr -dr com.apple.quarantine "$STAGE" 2>/dev/null || true
-for binary_name in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player; do
+for binary_name in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player zoom-windows; do
   binary="$STAGE/$binary_name"
   chmod 0755 "$binary"
   require_universal "$binary"
   if [[ "$binary_name" == "lingxiu-audio-player" ]]; then
     codesign --force --sign - --identifier com.lingxiu.cover.audio-player --timestamp=none "$binary"
+  elif [[ "$binary_name" == "zoom-windows" ]]; then
+    codesign --force --sign - --identifier com.lingxiu.cover.zoom-windows --timestamp=none "$binary"
   else
     codesign --force --sign - --timestamp=none "$binary"
   fi
@@ -188,9 +196,10 @@ if [[ "$ffprobe_version_line" != ffprobe\ version\ * ]]; then
   exit 1
 fi
 printf '%s\n' '{"action":"shutdown"}' | "$STAGE/lingxiu-audio-player"
+printf '\n' | "$STAGE/zoom-windows" >/dev/null
 
 mkdir -p "$DEST"
-for binary_name in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player; do
+for binary_name in yt-dlp_macos deno ffmpeg ffprobe lingxiu-audio-player zoom-windows; do
   install -m 0755 "$STAGE/$binary_name" "$DEST/$binary_name"
   require_universal "$DEST/$binary_name"
   codesign --verify --strict "$DEST/$binary_name"

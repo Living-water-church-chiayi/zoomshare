@@ -63,6 +63,7 @@ mac:
     - Contents/Resources/bin/ffmpeg
     - Contents/Resources/bin/ffprobe
     - Contents/Resources/bin/lingxiu-audio-player
+    - Contents/Resources/bin/zoom-windows
   extraResources:
     - from: resources/bin/mac
       to: bin

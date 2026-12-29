@@ -378,10 +378,10 @@ assert.match(css, /body\.plat-win \.canvas\s*\{[^}]*-webkit-app-region:\s*no-dra
 assert.match(css, /body\.plat-win \.overlay-top\s*\{[^}]*-webkit-app-region:\s*no-drag;/, 'Windows cover title must avoid the native drag path and use the manual drag fallback');
 assert.match(css, /body\.plat-win \.worship-layer\s*\{[^}]*-webkit-app-region:\s*drag;/, 'Windows worship video must remain available for moving the frameless window');
 assert.match(renderer, /function isSupportedImageFile[\s\S]*?jpe\?g[\s\S]*?function setupDragDrop/, 'Windows image drops must allow supported extensions without MIME metadata');
-assert.match(renderer, /function setupWindowsCoverWindowDrag[\s\S]*?startWindowDrag/, 'Windows cover drag fallback must start while the canvas accepts file drops');
-assert.match(renderer, /function setupWindowsCoverWindowDrag[\s\S]*?moveWindowDrag/, 'Windows cover drag fallback must move while the canvas accepts file drops');
-assert.match(renderer, /function setupWindowsCoverWindowDrag[\s\S]*?endWindowDrag/, 'Windows cover drag fallback must end while the canvas accepts file drops');
-assert.match(renderer, /setupDragDrop\(\);\s*setupWindowsCoverWindowDrag\(\);/, 'Windows cover drag fallback must be initialized with drag/drop');
+assert.match(renderer, /function setupCoverWindowDrag[\s\S]*?startWindowDrag/, 'cover drag must start while the canvas accepts file drops');
+assert.match(renderer, /function setupCoverWindowDrag[\s\S]*?moveWindowDrag/, 'cover drag must move while the canvas accepts file drops');
+assert.match(renderer, /function setupCoverWindowDrag[\s\S]*?endWindowDrag/, 'cover drag must end while the canvas accepts file drops');
+assert.match(renderer, /setupDragDrop\(\);\s*setupCoverWindowDrag\(\);/, 'cover drag must be initialized with drag/drop');
 assert.match(main, /trustedOn\('win:drag-start'[\s\S]*?trustedOn\('win:drag-move'[\s\S]*?trustedOn\('win:drag-end'/, 'main process must accept trusted manual window drag events');
 assert.match(main, /function moveManualWindowDrag[\s\S]*?setAspectRatio\(0\)[\s\S]*?setBounds\(\{[\s\S]*?width:\s*manualWindowDrag\.width[\s\S]*?height:\s*manualWindowDrag\.height[\s\S]*?setAspectRatio\(manualWindowDrag\.aspectRatio\)/, 'Windows manual cover drag must freeze bounds while bypassing Electron aspect-ratio drift');
 assert.doesNotMatch(

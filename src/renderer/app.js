@@ -978,7 +978,7 @@ function readWorshipTime(prefix) {
 
 function fillSettings() {
   $('preparationTime').value = cfg.preparationTime || '10:00';
-  $('pinToolbar').checked = cfg.pinToolbar !== false;
+  $('pinToolbar').checked = cfg.pinToolbar === true;
   $('dateAuto').checked = !!cfg.dateAuto;
   $('manualDateFields').hidden = !!cfg.dateAuto;
   fillDateSelects();
@@ -1085,7 +1085,6 @@ function saveSettings() {
   $('retrySave').hidden = true;
   return window.api.setConfig(cfg).then(() => {
     if (revision !== pendingSettingsSave) return;
-    if (valid) hint.textContent = '已儲存';
     if (cutoff !== savedCutoff) {
       savedCutoff = cutoff;
       DevotionalDate.configure(cutoff);
@@ -1093,6 +1092,8 @@ function saveSettings() {
       refreshDailyReadingData({ forceRefresh: true }).catch(console.warn);
       if (!$('settingsPanel').classList.contains('hidden')) $('songs').dispatchEvent(new Event('refresh-songs'));
     }
+    // A cutoff change can switch days and reset the song editor's shared hint.
+    if (valid) hint.textContent = '已儲存';
     checkVideo();
   }).catch(error => {
     if (revision !== pendingSettingsSave) return;
@@ -2402,7 +2403,7 @@ async function waitForFlowLayout(navigationToken) {
     else stableFrames = 0;
     lastWidth = width;
     lastHeight = height;
-    if (frame >= 4 && stableFrames >= 3) break;
+    if (stableFrames >= 1) break;
   }
   return navigationToken === flowNavigationToken;
 }
@@ -2601,7 +2602,9 @@ async function showScriptureFlow(navigationToken, options) {
   options = options || {};
   if (flowLoading) return;
   flowLoading = true;
-  if (!options.data) setFlowContent({ eyebrow: '', title: '載入中...', meta: '', pages: [textPage('正在抓取今天的經文內容...')] });
+  if (!options.data && !(cachedBible?.ok && cachedBibleKey === readingKey('scripture') && scriptureIsCurrent())) {
+    setFlowContent({ eyebrow: '', title: '載入中...', meta: '', pages: [textPage('正在抓取今天的經文內容...')] });
+  } else setFlowVisible(true);
   try {
     const data = options.data || await ensureScriptureData();
     if (navigationToken !== flowNavigationToken) return false;
@@ -2639,12 +2642,13 @@ async function showUtmostFlow(navigationToken, options) {
   hideFlowFooterImmediately();
   flowLoading = true;
   $('flowScreen').dataset.step = 'utmost';
-  if (!options.data) setFlowContent({
+  if (!options.data && !(cachedUtmost?.ok && cachedUtmostDateKey === appDateKey())) setFlowContent({
     eyebrow: '',
     title: '',
     meta: '',
     pages: [createUtmostPage({ label: '靈修教材', title: '載入中…', verse: '', body: '正在讀取今天的教材…' })]
   });
+  else setFlowVisible(true);
   try {
     const data = options.data || await ensureUtmostData();
     if (navigationToken !== flowNavigationToken) return false;
@@ -2693,7 +2697,8 @@ function showEndScreen() {
 
 async function goFlowStep(step, options) {
   options = options || {};
-  if (flowTransitioning) return false;
+  if (flowTransitioning && step === flowStep) return false;
+  if (flowTransitioning) flowLoading = false;
   resetUtmostFinishConfirmation();
   if (flowStep === 'cover' && step !== 'cover') {
     if (cachedRest() && !trialEdge) { toast('這一天暫停聚會'); return false; }
@@ -2731,7 +2736,6 @@ async function goFlowStep(step, options) {
     await window.api.setWindowMode(step === 'scripture' || step === 'utmost' ? 'mobile' : 'wide');
     if (navigationToken !== flowNavigationToken) return false;
     updateFlowDisplayScale();
-    if (!await waitForFlowLayout(navigationToken)) return false;
     if (step === 'scripture') return await showScriptureFlow(navigationToken, options);
     if (step === 'utmost') return await showUtmostFlow(navigationToken, options);
     return true;
@@ -3359,11 +3363,13 @@ function handleFlowArrowNavigation(event, source = 'keyboard') {
 }
 
 function handleSpacePlaybackToggle(event) {
-  if (!event || event.code !== 'Space' || (!worshipActive && flowStep !== 'cover')) return false;
+  if (!event || (event.code !== 'Space' && event.key !== ' ') || event.defaultPrevented || event.isComposing ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (!worshipActive && flowStep !== 'cover')) return false;
   if (!$('settingsPanel').classList.contains('hidden')) return false;
   const tag = event.target && event.target.tagName;
-  if (tag === 'BUTTON' && event.target.matches?.(':focus-visible') && event.target.getAttribute('role') !== 'slider') return false;
-  if (!worshipActive && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) return false;
+  // On the cover Space always controls music. Enter still activates the focused button.
+  if (worshipActive && tag === 'BUTTON' && event.target.matches?.(':focus-visible') && event.target.getAttribute('role') !== 'slider') return false;
+  if (!worshipActive && isEditableFlowNavigationTarget(event.target)) return false;
   if (worshipActive && tag && (tag === 'TEXTAREA' || tag === 'SELECT')) return false;
   if (worshipActive && tag === 'INPUT' && !isWorshipSeekTarget(event.target)) return false;
 
@@ -3452,16 +3458,16 @@ function isCoverWindowDragBlockedTarget(target) {
 }
 
 function shouldStartCoverWindowDrag(event) {
-  return window.api.platform === 'win32' &&
+  return ['win32', 'darwin'].includes(window.api.platform) &&
     isMainCover() &&
     event &&
     event.button === 0 &&
     !isCoverWindowDragBlockedTarget(event.target);
 }
 
-function setupWindowsCoverWindowDrag() {
+function setupCoverWindowDrag() {
   const canvas = $('canvas');
-  if (!canvas || window.api.platform !== 'win32') return;
+  if (!canvas || !['win32','darwin'].includes(window.api.platform)) return;
   let dragPointerId = null;
 
   function finish(event) {
@@ -3542,7 +3548,7 @@ function showToolbar() {
   hideTimer = setTimeout(() => {
     hideTimer = null;
     if (!$('settingsPanel').classList.contains('hidden')) return;
-    if (!worshipActive && (mainToolbarHovered || cfg?.pinToolbar !== false)) return;
+    if (!worshipActive && (mainToolbarHovered || cfg?.pinToolbar === true)) return;
     if (worshipActive && (worshipControlsHovered || worshipMarkerDrag)) return;
     $('toolbar').classList.remove('show');
     $('worshipControls').classList.remove('show');
@@ -4474,7 +4480,7 @@ async function init() {
   });
 
   setupDragDrop();
-  setupWindowsCoverWindowDrag();
+  setupCoverWindowDrag();
   setupWorshipControls();
   setupWorshipRangeEditing();
   window.api.appVersion().then(version => { $('appVer').textContent = version || '—'; }).catch(() => {});

@@ -147,7 +147,8 @@
 
   // Only offer a handoff near the middle, outside quotations and references.
   // Punctuation and closing quotes stay with the person finishing the sentence.
-  function handoffOffset(text, length, ideal) {
+  function handoffOffset(text, length, before, after) {
+    const total = before + length + after;
     let depth = 0;
     let words = 0;
     let offset = 0;
@@ -160,8 +161,11 @@
       depth = Math.max(0, depth - (value.match(/[」』）”’】》)]/gu) || []).length);
       if (/[\p{L}\p{N}]/u.test(value)) words++;
       if (depth || !/^[。！？!?；，,;]/u.test(value) || /[（(]/.test(text[offset])) continue;
-      if (words < length * 0.3 || words > length * 0.7) continue;
-      const score = Math.abs(words / length - ideal) + (/^[。！？!?]/u.test(value) ? 0 : 0.32);
+      // A short adjacent paragraph belongs to the same turn. Measure the
+      // midpoint and both minimum shares against everything the pair reads.
+      const share = (before + words) / total;
+      if (!words || words === length || share < 0.3 || share > 0.7) continue;
+      const score = Math.abs(share - 0.5) + (/^[。！？!?]/u.test(value) ? 0 : 0.32);
       if (score < best) { best = score; cut = offset; }
     }
     return cut;
@@ -180,11 +184,10 @@
     const parts = [];
     paragraphs.forEach((text, i) => {
       const length = lengths[i];
-      // A short closing paragraph usually belongs to the second reader.
-      const before = i === 1 && lengths[0] < length / 2 ? lengths[0] : 0;
-      const after = i === lengths.length - 2 && lengths.at(-1) < length / 2 ? lengths.at(-1) : 0;
+      const before = i === 1 && (target === 2 || lengths[0] < length / 2) ? lengths[0] : 0;
+      const after = i === lengths.length - 2 && (target === 2 || lengths.at(-1) < length / 2) ? lengths.at(-1) : 0;
       const cut = !usePair && length >= 80 && length > 1.2 * total / target
-        ? handoffOffset(text, length, Math.max(0.4, Math.min(0.6, (length + after - before) / (2 * length)))) : 0;
+        ? handoffOffset(text, length, before, after) : 0;
       if (cut) parts.push({ number: i + 1, text: text.slice(0, cut), lower: false });
       parts.push({ number: i + 1, text: text.slice(cut), lower: !!cut });
     });

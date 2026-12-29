@@ -91,8 +91,9 @@ button, input, select, textarea, a { -webkit-app-region: no-drag; }
     radial-gradient(circle at 12% 10%, rgba(241, 100, 30, .12), transparent 26%),
     linear-gradient(180deg, #fffdf8 0%, var(--paper) 100%);
 }
-/* Windows 不會把檔案 drop 事件送進原生視窗拖曳區域。封面整體保持
-   no-drag，改由 renderer 手動拖動，避免原生拖動路徑造成尺寸漂移。 */
+/* 原生拖曳區會攔住封面點擊及檔案拖放。封面使用指標拖曳，保留
+   在前景再次點選喚回主持台的事件。閱讀和敬拜仍使用原生拖曳。 */
+body.plat-mac .canvas,
 body.plat-win .canvas { -webkit-app-region: no-drag; }
 /* Native cover preserves the aspect ratio through every window resize. */
 .bg-image {
@@ -188,6 +189,13 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
 }
 .canvas:not(.no-background) .reading > div:not(:first-child) { font-size: .87em; }
 .canvas:not(.no-background) .reading:has(> div:nth-child(3)) { font-size: 2.5cqw; }
+@container (max-width: 470px) {
+  .canvas .overlay-bottom, .canvas:not(.no-background) .overlay-bottom { bottom: 42px; }
+}
+@container (max-width: 380px) {
+  .canvas:not(.no-background) .overlay-top { top: 23cqh; }
+  .canvas .overlay-bottom, .canvas:not(.no-background) .overlay-bottom { bottom: 39px; }
+}
 .canvas.whole-photo { background: #292630; }
 .canvas.whole-photo .bg-image { background-size: contain; background-position: center; }
 .canvas.whole-photo .overlay-top { left: 7.5cqw; }
@@ -767,6 +775,7 @@ body.plat-win .overlay-top { -webkit-app-region: no-drag; }
   align-items: center;
   justify-content: center;
 }
+body.plat-mac .worship-layer,
 body.plat-win .worship-layer { -webkit-app-region: drag; }
 .worship-video { width: 100%; height: 100%; object-fit: fill; background: #0f0c10; }
 .worship-loading {
@@ -1493,6 +1502,28 @@ body:has(.worship-layer:not(.hidden)) .dl-badge { top: 18px; bottom: auto; left:
 #songStatus { margin-bottom: 10px; }
 #preparationTime { width: auto; margin-left: auto; font-variant-numeric: tabular-nums; }
 .trial-controls button { color: #fff; border-color: #ffffff70; white-space: nowrap; }
+/* A gallery can leave the shared 16:9 window only one column wide. Keep
+   playback actions together and give the status text a full line. */
+@media (max-width: 640px) {
+  .toolbar { padding-block: 2px; bottom: 3px; }
+}
+@media (max-width: 470px) {
+  .worship-back { top: 8px; left: 10px; width: 32px; height: 32px; }
+  .worship-controls { bottom: 8px; gap: 2px 4px; padding: 6px 8px; grid-template-columns: auto auto 1fr 1fr auto; }
+  .worship-controls .trial-controls { display: contents; }
+  .worship-controls .trial-controls button { padding: 6px 2px; font-size: 11px; }
+  .worship-controls .worship-next-btn { grid-area: 2/5; padding-inline: 5px; }
+  .worship-controls .worship-preview-hint { grid-area: 3/1/4/-1; text-align: center; font-size: 11px; }
+  .worship-clock { gap: 2px; }
+  .toolbar { gap: 1px; padding-inline: 3px; }
+  .toolbar button, .toolbar .switch-btn { padding-inline: 3px; }
+  .toolbar .switch-btn { gap: 3px; min-width: 0; }
+}
+@media (max-width: 364px) {
+  .toolbar { zoom: .85; max-width: none; }
+  .worship-controls { left: 4px; right: 4px; padding: 4px; gap: 1px 2px; }
+  .worship-controls .worship-next-btn { padding-inline: 3px; }
+}
 .trial-controls button:disabled, .short-actions button:disabled { opacity: .55; cursor: default; }
 .trial-controls button:is(:hover, [aria-pressed=true]) { background: #f3e6cf; color: #382e26; }
 .short-actions button:hover, #songList button:hover { background: #9566981a; }

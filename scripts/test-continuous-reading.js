@@ -92,7 +92,7 @@ async function run() {
   for (const [key, value] of Object.entries({
     'host:app-update': { enabled:false }, 'app:update': { enabled:false }, 'app:version':'1.0.56',
     'cache:size':0, 'ytdlp:status':{}, 'schedule:clear-expired':false, 'win:mode':true,
-    'host:scripture-current': { date, book: '約翰福音', startCh:1, startV:44, endCh:2, endV:7 },
+    'host:scripture-current': { date, preparationTime:cfg.preparationTime, book: '約翰福音', startCh:1, startV:44, endCh:2, endV:7 },
     'host:worship-playback': { active:false }, 'native-audio:available':false, 'native-audio:command': {ok:true},
     'bible:passage': { ok:true, body:'1 測試經文' }, 'media:status': { cached:true }, 'media:ensure': { ok:true },
     'youtube:metadata': {ok:true,title:cfg.worshipTitle}, 'config:get':{cfg}, 'config:set':true,
@@ -174,7 +174,8 @@ async function run() {
     await screen.until('!!cfg && cachedUtmost?.ok');
     await screen.js(`goFlowStep('utmost')`);
     await screen.until(`!flowTransitioning && flowStep === 'utmost'`);
-    await host.until(`!$('stageReader').hidden`);
+    await host.until(`projection?.step === 'utmost' && projection.page > 0 && $('consoleView').classList.contains('article-focus')`);
+    assert.ok(await host.js(`!$('stagePage') && !$('stageFinish')`));
     assert.equal(await screen.js('flowContentOverflows()'), false);
   };
   await host.click('#joinPick');
@@ -184,7 +185,10 @@ async function run() {
   await host.capture('select');
   const aaa = ['u0','u0','u0'];
   await pick(0); await stats(aaa);
+  const readerTitle = () => host.js(`$('utmostEligibleList').querySelector('[data-member-id=u0]').title`);
+  assert.equal(await readerTitle(), '王小明 · 本週閱讀 1 次');
   await reopen(aaa); await stats(aaa);
+  assert.equal(await readerTitle(), '王小明 · 本週閱讀 1 次');
   assert.equal(await host.js(`$('utmostParagraphSummary')`), null);
   await checkPicker();
   await host.capture('reopened');

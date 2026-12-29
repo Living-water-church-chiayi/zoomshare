@@ -88,5 +88,7 @@ jobs:
           tag="v$(node -p "require('./package.json').version")"
           test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
           npx electron-builder --win --publish never
+          test -s dist/win-unpacked/resources/bin/zoom-windows.exe
+          cmp resources/bin/win/zoom-windows.exe dist/win-unpacked/resources/bin/zoom-windows.exe
           node scripts/test-packaged-smoke.js dist/win-unpacked/*.exe
           gh release upload "$tag" dist/*.exe dist/*.exe.blockmap dist/latest.yml

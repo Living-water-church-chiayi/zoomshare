@@ -114,21 +114,22 @@ function scriptureSegmentSummary(segments) {
     : '無法確認分段・請更新今日進度';
 }
 
-function assignmentStats(memberId) {
-  if (!currentState || !currentState.assignmentStats || currentState.assignmentStats.date !== taipeiDateKey()) {
-    return {
-      scriptureCount: 0, utmostCount: 0, totalCount: 0,
-      readYesterday: false, yesterdayRoles: [], lastReadDate: ''
-    };
+function readingStatsForSelection(state, today) {
+  const stats = state.assignmentStats?.date === today ? state.assignmentStats : {};
+  // Replace the saved picks with the ones on screen. Like the service, count
+  // a person once per role, even when they read several consecutive passages.
+  const counted = state.localTrial ? {} : stats.countedAssignment ?? stats.currentAssignment;
+  const changes = new Map();
+  for (const kind of ['scripture', 'utmost']) {
+    for (const id of new Set(counted?.[kind])) if (id) changes.set(id, (changes.get(id) || 0) - 1);
+    for (const id of new Set(selected[kind])) if (id) changes.set(id, (changes.get(id) || 0) + 1);
   }
-  const stats = currentState && currentState.assignmentStats && currentState.assignmentStats.memberStats;
-  return stats && stats[String(memberId)] ? stats[String(memberId)] : {
-    scriptureCount: 0,
-    utmostCount: 0,
-    totalCount: 0,
-    readYesterday: false,
-    yesterdayRoles: [],
-    lastReadDate: ''
+  return memberId => {
+    const member = stats.memberStats?.[memberId];
+    return {
+      readYesterday: !!member?.readYesterday,
+      totalCount: Math.max(0, (member?.totalCount || 0) + (changes.get(String(memberId)) || 0))
+    };
   };
 }
 
@@ -242,6 +243,7 @@ function renderTodaySharing(state) {
 }
 
 function renderAssignmentCards(kind, segments, derived) {
+  const { assignmentStats } = derived;
   const container = $(kind === 'scripture' ? 'scriptureAssignments' : 'utmostAssignments');
   container.replaceChildren();
   const values = selected[kind];
@@ -336,9 +338,9 @@ function renderAssignmentCards(kind, segments, derived) {
 }
 
 function renderEligibleList(kind, derived) {
+  const { assignmentStats } = derived;
   const container = $(kind === 'scripture' ? 'scriptureEligibleList' : 'utmostEligibleList');
   const target = $(kind === 'scripture' ? 'scriptureTargetSummary' : 'utmostTargetSummary');
-  container.replaceChildren();
   const segments = kind === 'scripture' ? currentScriptureSegments : currentUtmostSegments;
   const segment = segments[activeSlots[kind]] || { label: '此名額' };
   const joining = kind === 'utmost' && joinSelection;
@@ -353,10 +355,11 @@ function renderEligibleList(kind, derived) {
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.textContent = currentState.snapshot.status === 'active' ? '目前沒有可安排的人在線' : '等待 Zoom 會議開始';
-    container.appendChild(empty);
+    container.replaceChildren(empty);
     return;
   }
   const sorted = [...candidates].sort((left, right) => compareReadingPriority(left, right, assignmentStats));
+  const buttons = [];
   for (const member of sorted) {
     const memberId = String(member.memberId);
     const stats = assignmentStats(memberId);
@@ -388,8 +391,16 @@ function renderEligibleList(kind, derived) {
     } else details.textContent = stats.readYesterday ? '昨天已讀' : `本週 ${stats.totalCount} 次`;
     button.title = `${member.name} · 本週閱讀 ${stats.totalCount} 次`;
     button.append(name, details);
-    container.appendChild(button);
+    buttons.push(button);
   }
+  // Projection and Zoom events can arrive between pointer down and click.
+  // Leave an unchanged list in place, including its scroll position and focus.
+  if (buttons.length === container.children.length && buttons.every((button, i) => button.isEqualNode(container.children[i]))) return;
+  const focused = container.contains(document.activeElement) ? document.activeElement.dataset.memberId : null;
+  const scrollTop = container.scrollTop;
+  container.replaceChildren(...buttons);
+  container.scrollTop = scrollTop;
+  if (focused) buttons.find(button => button.dataset.memberId === focused)?.focus({ preventScroll: true });
 }
 
 function renderAllOnline(derived) {
@@ -511,6 +522,7 @@ function renderState(state) {
   const roster = hostRoster(state);
   const removedExcluded = snapshot.status === 'active' && !projection?.rest && pruneExcludedSelections();
   const derived = deriveRosterPresence(snapshot, roster);
+  derived.assignmentStats = readingStatsForSelection(state, today);
   const departed = selectedOnlineDepartures(derived);
   showNotice(state.assignmentError || materialError || (departed.length ? `${departed.join('、')} 已離線，安排仍保留。` : friendlySyncError(state.error)));
 

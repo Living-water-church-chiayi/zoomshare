@@ -129,6 +129,7 @@ test('closing and reopening the host immediately preserves edits across slow sav
   }
   clickReader('first');
   assert.equal(writes.length, 1);
+  assert.deepEqual(manager.publicState().assignmentStats.countedAssignment.scripture, []);
   await new Promise((resolve) => setImmediate(resolve));
   clickReader('last');
   assert.equal(writes.length, 2);
@@ -143,12 +144,14 @@ test('closing and reopening the host immediately preserves edits across slow sav
   await writes[0];
   await new Promise((resolve) => setImmediate(resolve));
   assert.ok(manager.assignmentSaveQueue);
+  assert.deepEqual(manager.publicState().assignmentStats.countedAssignment.scripture, ['first']);
   assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');
   assert.equal(responses[2].body.scripture[0], 'last');
   finishSave(2);
   await writes[1];
   await manager.assignmentSaveQueue;
   assert.equal(manager.assignmentSaveQueue, null);
+  assert.equal(manager.publicState().assignmentStats.countedAssignment, undefined);
   responses[0].response.resolve(Response.json({ ok: true, assignmentStats: { date, currentAssignment: {} } }));
   await refresh;
   assert.equal(reopenHost('assignmentPayload().scripture[0]'), 'last');

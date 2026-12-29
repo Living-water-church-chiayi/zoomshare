@@ -313,7 +313,10 @@ class PresenceManager extends EventEmitter {
     const state = { ...this.state, localTrial: this.localTrial };
     const draft = this.assignmentDraft;
     if (draft && draft.date === appDateKey()) {
-      state.assignmentStats = { ...state.assignmentStats, date: draft.date, currentAssignment: draft.currentAssignment };
+      // Weekly counts still describe the last acknowledged assignment while
+      // currentAssignment reflects the latest local pick (including retries).
+      const stats = state.assignmentStats.date === draft.date ? state.assignmentStats : validAssignmentStats(null);
+      state.assignmentStats = { ...stats, date: draft.date, countedAssignment: stats.currentAssignment, currentAssignment: draft.currentAssignment };
       state.assignmentError = draft.error;
     }
     return JSON.parse(JSON.stringify(state));

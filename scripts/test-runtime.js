@@ -771,7 +771,7 @@ test('moves the Windows cover window with the manual drag fallback', () => {
   assert.deepEqual(aspectRatios, [0, 16 / 9, 0, 16 / 9]);
 });
 
-test('does not run the manual window drag fallback outside Windows', () => {
+test('moves the macOS cover without changing its size or aspect ratio', () => {
   const calls = [];
   const drag = loadFunctions(
     mainSource,
@@ -779,6 +779,7 @@ test('does not run the manual window drag fallback outside Windows', () => {
     {
       process: { platform: 'darwin' },
       manualWindowDrag: null,
+      mainWindowAspectRatio: 16 / 9,
       mainWindow: {
         isDestroyed: () => false,
         getBounds: () => ({ x: 100, y: 200, width: 960, height: 540 }),
@@ -792,7 +793,7 @@ test('does not run the manual window drag fallback outside Windows', () => {
   drag.startManualWindowDrag({ x: 500, y: 300 });
   drag.moveManualWindowDrag({ x: 530, y: 325 });
 
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [['position', 130, 225]]);
 });
 
 test('uses the original fixed reading size without persisting user window bounds', () => {
@@ -812,11 +813,13 @@ test('uses the original fixed reading size without persisting user window bounds
     setWindowMode
   } = loadFunctions(
     mainSource,
-    ['fitAspectSize', 'coverWindowMargin', 'coverWindowMinimumSize', 'coverWindowSizeForArea', 'centeredBounds', 'setWindowMode'],
+    ['fitAspectSize', 'coverWindowMargin', 'coverWindowMinimumSize', 'coverWindowSizeForArea', 'centeredBounds', 'setWindowMode','usableWindow'],
     {
+      pairMotion:null,hostWindow:null,
       mainWindow,
       screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
       process: { platform: 'linux' },
+      zoomPanels: [],
       lastWideBounds: null,
       mainWindowAspectRatio: 16 / 9
     }
@@ -974,6 +977,232 @@ test('coordinated window layout preserves manual bounds unless overlap forces co
   assert.equal(rectsOverlap(compact.cover, compact.host), false);
   assert.deepEqual(compact.cover, { x: 12, y: 100, width: 604, height: 340 });
   assert.deepEqual(compact.host, { x: 628, y: 12, width: 320, height: 475 });
+});
+
+test('only settled Zoom panel changes trigger reflow, using logical display coordinates', () => {
+  const { settledPanels } = require('../src/zoom-panels');
+  const received = [];
+  const sample = settledPanels(panels => received.push(panels), r => ({
+    x: r.x / 2, y: r.y / 2, width: r.width / 2, height: r.height / 2
+  }));
+  const left = [-2560, 80, 480, 1220];
+  const right = [2020, 80, 480, 1220];
+  const toolbar = [280, 25, 1600, 110];
+  const main = [0, 0, 2560, 1600];
+  for (const rows of [[left], null, [left], [right], [right, toolbar, main], [right], [], null, []]) sample(rows);
+  assert.deepEqual(received, [[{x:1010,y:40,width:240,height:610}]]);
+  sample([left]); sample([left]); sample([]); sample([]);
+  assert.deepEqual(received.slice(1), [[{x:-1280,y:40,width:240,height:610}], []]);
+  const grid = [1280,80,1280,784];
+  sample([grid, toolbar, main]); sample([grid, toolbar, main]);
+  assert.deepEqual(received.at(-1), [{x:640,y:40,width:640,height:392}]);
+});
+
+test('the auto-hiding Zoom share bar never triggers layout changes or prevents gallery dismissal', () => {
+  const { settledPanels } = require('../src/zoom-panels');
+  const changes = [];
+  const sample = settledPanels(panels => changes.push(panels), r => r);
+  const narrow = [442, 725, 396, 28];
+  const expanded = [270, 695, 740, 58];
+  for (const panel of [[], [1032, 75, 248, 610], [640, 51, 640, 392], [150, 33, 900, 142], []]) {
+    const rows = panel.length ? [panel] : [];
+    for (const bar of [narrow, expanded, expanded, null, null, narrow, narrow]) {
+      sample(bar ? [...rows, bar] : rows);
+    }
+  }
+  assert.deepEqual(changes, [
+    [{x:1032, y:75, width:248, height:610}], [{x:640, y:51, width:640, height:392}],
+    [{x:150, y:33, width:900, height:142}], []
+  ]);
+});
+
+test('Zoom strips can move across the display, including between the two windows', () => {
+  const { layoutAroundPanels } = require('../src/zoom-panels');
+  const { rectsOverlap, rectInsideArea } = loadFunctions(mainSource, ['rectsOverlap', 'rectInsideArea']);
+  for (const [width, height] of [[1470, 840], [1366, 728], [1280, 700]]) {
+    const screen = { id:1, workArea:{ x:0, y:0, width, height } };
+    for (const aspect of [16/9, 9/16]) {
+      const w = aspect < 1 ? Math.round((height - 24) * aspect) : width - 356;
+      const layout = { cover:{x:12,y:12,width:w,height:Math.round(w/aspect)}, host:{x:width-332,y:12,width:320,height:height-70} };
+      assert.equal(layoutAroundPanels(layout,screen,screen,[],aspect), layout);
+      for (const [x,y,pw,ph] of [[0,45,272,620],[width-272,45,272,620],[width/2-136,45,272,620],
+        [0,0,width,152],[0,height-152,width,152],[240,215,890,145],
+        [width-640,18,640,392],[0,height-392,640,392],[width/2-320,160,640,392]]) {
+        const panel = {x,y,width:pw,height:ph};
+        const {cover,host} = layoutAroundPanels(layout,screen,screen,[panel],aspect);
+        const details = JSON.stringify({width,height,aspect,panel,cover,host});
+        assert.ok(!rectsOverlap(cover,host) && !rectsOverlap(host,panel) && !rectsOverlap(cover,panel), details);
+        assert.ok(rectInsideArea(cover,screen.workArea) && rectInsideArea(host,screen.workArea), details);
+        assert.ok(Math.abs(cover.width - cover.height*aspect) <= 1, details);
+        if (ph === 620 && aspect < 1) assert.equal(cover.width, w, details);
+      }
+    }
+  }
+});
+
+test('Windows panel positions respect 100, 125 and 150 percent scaling, taskbars and negative origins', () => {
+  const { settledPanels, layoutAroundPanels, windowsPanelParts } = require('../src/zoom-panels');
+  const { dualWindowLayoutForArea, rectsOverlap, rectInsideArea } = loadFunctions(mainSource,
+    ['fitAspectSize','coverWindowMargin','coverWindowPreferredWidth','coverWindowSizeForArea',
+      'hostWindowSizeForArea','insetWindowArea','clampSizeToArea','centeredYInArea','rectsOverlap',
+      'rectInsideArea','mainWindowPreferredSizeForDualArea','dualWindowLayoutForArea'], {process:{platform:'win32'}});
+  for (const scale of [1, 1.25, 1.5]) {
+    for (const [x,y,left,top] of [[0,0,0,0],[-1280,-240,48,0],[2560,-720,0,48]]) {
+      const workArea = {x:x+left, y:y+top, width:1280-left, height:720-(left?0:48)};
+      const display = {id:1,workArea};
+      const bounds = {x,y,width:1280,height:720};
+      const physical = {x:x<0?-1280*scale:x,y:y*scale,width:1280*scale,height:720*scale};
+      const toDip = r => ({x:x+(r.x-physical.x)/scale, y:y+(r.y-physical.y)/scale,
+        width:r.width/scale, height:r.height/scale});
+      const screen = {getAllDisplays:()=>[display],screenToDipRect:(_,r)=>toDip(r)};
+      const changes = [];
+      const sample = settledPanels(p=>changes.push(p),toDip,()=>workArea,(r,d)=>windowsPanelParts(screen,r,d));
+      for (const [dx,dy,width,height] of [[1040,60,240,600],[160,48,920,144],[640,48,640,392],[left,328,640,392]]) {
+        const row = [physical.x+dx*scale,physical.y+dy*scale,width*scale,height*scale];
+        sample([row]); sample([row]);
+        const panel = {x:bounds.x+dx,y:bounds.y+dy,width,height};
+        assert.deepEqual(changes.at(-1), [panel]);
+        for (const aspect of [16/9,9/16]) {
+          const base = dualWindowLayoutForArea(workArea,aspect);
+          const pair = layoutAroundPanels(base,display,display,changes.at(-1),aspect);
+          const info = JSON.stringify({scale,panel,workArea,pair});
+          assert.ok(!rectsOverlap(pair.cover,pair.host),info);
+          for(const r of [pair.cover,pair.host]) assert.ok(rectInsideArea(r,workArea)&&!rectsOverlap(r,panel),info);
+          assert.ok(Math.abs(pair.cover.width - pair.cover.height*aspect) <= 1,info);
+        }
+      }
+      sample([]); sample([]);
+      assert.deepEqual(changes.at(-1), []);
+    }
+  }
+});
+
+test('a floating gallery across a mixed DPI seam keeps both visible fragments, including thin edges', () => {
+  const { windowsPanelParts, settledPanels } = require('../src/zoom-panels');
+  const left = {x:-1280,y:0,width:1280,height:720}, right = {x:0,y:0,width:1920,height:1080};
+  const screen = {
+    getAllDisplays:()=>[{bounds:left},{bounds:right}],
+    dipToScreenRect:(_,r)=>r===left?{x:-1920,y:0,width:1920,height:1080}:right,
+    screenToDipRect:(_,r)=>r.x<0?{x:r.x/1.5,y:r.y/1.5,width:r.width/1.5,height:r.height/1.5}:r
+  };
+  const changes = [];
+  const sample = settledPanels(p=>changes.push(p),r=>screen.screenToDipRect(null,r),()=>left,
+    (raw,rect)=>windowsPanelParts(screen,raw,rect));
+  const gallery = [-900,120,960,588];
+  sample([gallery]); sample([gallery]);
+  assert.deepEqual(changes,[[{x:-600,y:80,width:600,height:392},{x:0,y:120,width:60,height:588}]]);
+});
+
+test('switches cover, worship and reading with a stationary Zoom gallery without drifting or shrinking', () => {
+  const { layoutAroundPanels } = require('../src/zoom-panels');
+  const display = { id:1, workArea:{x:0,y:33,width:1280,height:720} };
+  const makeWindow = bounds => ({bounds, getBounds(){return this.bounds}, isDestroyed:()=>false,
+    setMinimumSize(){}, setAspectRatio(){}, setBounds(next){this.bounds = next}});
+  const mainWindow = makeWindow({x:12,y:133,width:924,height:520});
+  const hostWindow = makeWindow({x:948,y:45,width:320,height:633});
+  const zoomPanels = [{x:640,y:51,width:640,height:392}];
+  const bounds = () => plain([mainWindow.bounds,hostWindow.bounds]);
+  const original = bounds();
+  const {setWindowMode, applyCoordinatedWindowLayout, rectsOverlap} = loadFunctions(mainSource,
+    ['setWindowMode','applyCoordinatedWindowLayout','fitAspectSize','sameBounds','usableWindow','setBoundsIfChanged','moveWindowPair','stopPairMotion',
+      'coverWindowMargin','coverWindowMinimumSize','coverWindowSizeForArea','centeredBounds','rectsOverlap',
+      'rectInsideArea','insetWindowArea','coordinatedWindowLayoutForState'], {
+      mainWindow,hostWindow,screen:{getDisplayMatching:()=>display},process:{platform:'darwin'},
+      layoutAroundPanels,zoomPanels,zoomAdjustment:null,manualWindowDrag:null,applyingCoordinatedWindowLayout:false,
+      mainWindowAspectRatio:16/9,lastWideBounds:null,pairMotion:null,performance,clearTimeout,
+      systemPreferences:{getAnimationSettings:()=>({prefersReducedMotion:true})}
+    });
+  applyCoordinatedWindowLayout();
+  const wide = bounds();
+  const shareBar = {x:442, y:725, width:396, height:28};
+  assert.ok(!wide.some(b => rectsOverlap(b, shareBar)), 'keep cover and worship controls above the share bar');
+  for (let i=0;i<3;i++) {
+    setWindowMode('wide');
+    assert.deepEqual(bounds(),wide);
+    setWindowMode('mobile');
+    const portrait = bounds();
+    assert.equal(portrait.some(b=>rectsOverlap(b,zoomPanels[0])),false);
+    setWindowMode('mobile');
+    assert.deepEqual(bounds(),portrait);
+    setWindowMode('wide');
+    assert.deepEqual(bounds(),wide);
+  }
+  zoomPanels.pop();
+  applyCoordinatedWindowLayout();
+  assert.deepEqual(bounds(),original);
+});
+
+test('interrupted Zoom reflows move together, use the last destination and restore on a different display', () => {
+  const {layoutAroundPanels} = require('../src/zoom-panels');
+  const display = {id:1,workArea:{x:0,y:30,width:2560,height:1333}};
+  const original = [{x:404,y:336,width:1280,height:720},{x:1696,y:42,width:460,height:760}];
+  const [mainWindow, hostWindow] = original.map(bounds=>({bounds,isDestroyed:()=>false,getBounds(){return this.bounds},
+    setBounds(rect){this.bounds=rect},setAspectRatio(){},setMinimumSize(){}}));
+  const bounds = () => plain([mainWindow.bounds,hostWindow.bounds]);
+  const timers = new Set();
+  let now = 0;
+  const tick = () => {
+    now += 16;
+    for (const callback of [...timers]) {timers.delete(callback);callback()}
+    assert.ok(timers.size <= 1, 'only the latest motion can keep a timer');
+  };
+  const {updateZoomPanels} = loadFunctions(mainSource, ['updateZoomPanels','clearCoordinatedWindowLayoutTimer',
+    'applyCoordinatedWindowLayout','coordinatedWindowLayoutForState','insetWindowArea','rectInsideArea',
+    'rectsOverlap','sameBounds','usableWindow','setBoundsIfChanged','moveWindowPair','stopPairMotion',
+    'coverWindowMinimumSize','coverWindowMargin','fitAspectSize'], {
+    mainWindow,hostWindow,screen:{getDisplayMatching:()=>display},process:{platform:'darwin'},layoutAroundPanels,
+    pairMotion:null,zoomPanels:[],zoomAdjustment:null,manualWindowDrag:null,coordinatedWindowLayoutTimer:null,
+    applyingCoordinatedWindowLayout:false,mainWindowAspectRatio:16/9,performance:{now:()=>now},
+    systemPreferences:{getAnimationSettings:()=>({prefersReducedMotion:false,shouldRenderRichAnimation:true})},
+    setTimeout:callback=>{timers.add(callback);return callback},clearTimeout:callback=>timers.delete(callback)
+  });
+  const grid = {x:1946,y:88,width:606,height:390};
+  const target = layoutAroundPanels({cover:original[0],host:original[1]},display,display,[grid],16/9);
+  updateZoomPanels([grid]);
+  tick();tick();
+  assert.notDeepEqual(bounds()[0],original[0]);
+  assert.notDeepEqual(bounds()[1],original[1]);
+  assert.notDeepEqual(bounds(),plain([target.cover,target.host]));
+  updateZoomPanels([{x:900,y:42,width:800,height:142}]);tick();tick();
+  updateZoomPanels([grid]);
+  for (let i=0;i<16;i++) tick();
+  assert.deepEqual(bounds(),plain([target.cover,target.host]));
+  updateZoomPanels([{x:2600,y:140,width:240,height:600}]);
+  for (let i=0;i<16;i++) tick();
+  assert.deepEqual(bounds(),original);
+  assert.equal(timers.size,0);
+});
+
+test('Zoom adjustment keeps separate displays, restores after dismissal and respects manual changes', () => {
+  const { layoutAroundPanels } = require('../src/zoom-panels');
+  const cover = {x:-990,y:40,width:960,height:540};
+  const host = {x:905,y:40,width:360,height:650};
+  const window = bounds => ({bounds, getBounds(){return this.bounds}, isDestroyed:()=>false,
+    setMinimumSize(){}, setAspectRatio(){}, setBounds(next){this.bounds = next}});
+  const mainWindow = window(cover), hostWindow = window(host);
+  const zoomPanels = [{x:1020,y:0,width:260,height:690}];
+  const screen = {getDisplayMatching: r => ({id:r.x<0?1:2, workArea:{x:r.x<0?-1280:0,y:0,width:1280,height:720}})};
+  const { applyCoordinatedWindowLayout } = loadFunctions(mainSource, ['applyCoordinatedWindowLayout',
+    'usableWindow','sameBounds','setBoundsIfChanged','coverWindowMinimumSize','fitAspectSize','moveWindowPair','stopPairMotion'], {
+    pairMotion:null,performance,clearTimeout,systemPreferences:{getAnimationSettings:()=>({prefersReducedMotion:true})},
+    applyingCoordinatedWindowLayout:false, manualWindowDrag:null, mainWindow, hostWindow, screen,
+    process:{platform:'darwin'}, layoutAroundPanels, zoomPanels, zoomAdjustment:null, mainWindowAspectRatio:16/9
+  });
+  applyCoordinatedWindowLayout();
+  assert.equal(mainWindow.bounds, cover);
+  assert.ok(hostWindow.bounds.x >= 0 && hostWindow.bounds.x+hostWindow.bounds.width <= 1020);
+  const moved = hostWindow.bounds;
+  applyCoordinatedWindowLayout();
+  assert.equal(hostWindow.bounds, moved);
+  const panel = zoomPanels.pop();
+  applyCoordinatedWindowLayout();
+  assert.deepEqual(hostWindow.bounds,host);
+  zoomPanels.push(panel);
+  applyCoordinatedWindowLayout();
+  hostWindow.bounds = {...host,x:135};
+  zoomPanels.pop();
+  applyCoordinatedWindowLayout();
+  assert.equal(hostWindow.bounds.x,135);
 });
 
 test('requests coordinated layout after manual drag ends when a host console is open', () => {
@@ -1218,7 +1447,7 @@ test('accepts Windows image drops even when the browser does not provide a MIME 
   assert.equal(isSupportedImageFile(null), false);
 });
 
-test('starts manual cover window dragging only from the Windows cover surface', () => {
+test('starts manual cover dragging from the cover surface on Windows and macOS', () => {
   const flowScreen = { classList: { contains: (name) => name === 'hidden' } };
   const plainTarget = { closest: () => null };
   const buttonTarget = { closest: (selector) => selector.includes('button') ? buttonTarget : null };
@@ -1247,7 +1476,8 @@ test('starts manual cover window dragging only from the Windows cover surface', 
       window: { api: { platform: 'darwin' } }
     }
   );
-  assert.equal(mac.shouldStartCoverWindowDrag({ button: 0, target: plainTarget }), false);
+  assert.equal(mac.shouldStartCoverWindowDrag({ button: 0, target: plainTarget }), true);
+  assert.equal(mac.shouldStartCoverWindowDrag({ button: 0, target: buttonTarget }), false);
 });
 
 test('does not close settings when text selection starts inside the panel', () => {
@@ -1965,7 +2195,7 @@ test('reveals the cover toolbar only near the bottom and keeps it while hovered'
   assert.equal(revealCalls, 2, 'hovering the visible toolbar should keep it active');
 });
 
-test('pins the cover toolbar by default and respects hover when auto-hide is enabled', () => {
+test('auto-hides the cover toolbar by default, respecting hover and explicit pinning', () => {
   const runScenario = (hovered, pinToolbar) => {
     const visible = new Set();
     let timer = null;
@@ -2005,7 +2235,8 @@ test('pins the cover toolbar by default and respects hover when auto-hide is ena
     return { delay, toolbarVisible: visible.has('toolbar:show') };
   };
 
-  assert.deepEqual(runScenario(false), { delay: 1000, toolbarVisible: true });
+  assert.deepEqual(runScenario(false), { delay: 1000, toolbarVisible: false });
+  assert.deepEqual(runScenario(false, true), { delay: 1000, toolbarVisible: true });
   assert.deepEqual(runScenario(true, false), { delay: 1000, toolbarVisible: true });
   assert.deepEqual(runScenario(false, false), { delay: 1000, toolbarVisible: false });
 });
@@ -4209,7 +4440,7 @@ for (const native of [false, true]) {
       let stops = 0;
       const audio = { volume, pause() { stops++; } };
       const controls = loadFunctions(rendererSource,
-        ['toggleMusic', 'toggleMusicPlayPause', 'handleSpacePlaybackToggle', 'fadeOutMusic'], {
+        ['toggleMusic', 'toggleMusicPlayPause', 'isEditableFlowNavigationTarget', 'handleSpacePlaybackToggle', 'fadeOutMusic'], {
           $: (id) => id === 'bgAudio' ? audio : { classList: { contains: () => true } },
           Date: { now: () => now },
           cfg: { musicVolume: 0.6, musicUrl: 'file:///music.mp3' },
@@ -4347,7 +4578,9 @@ test('migrates the active legacy worship source and title without reviving the r
     worshipTitleUrl: 'https://youtu.be/old1111', worshipTitle: '舊的歌名',
     customWorshipPresets: [{ title: '今天的歌名', url: 'https://youtu.be/current1111' }] });
   assert.equal(saved.worshipUrl, 'https://youtu.be/current1111');
-  assert.equal(saved.pinToolbar, true);
+  assert.equal(defaults.pinToolbar, false);
+  assert.equal(saved.pinToolbar, false);
+  assert.equal(functions.sanitizeConfig({ ...saved, pinToolbar: true }).pinToolbar, true);
   assert.equal(functions.sanitizeConfig({ ...saved, pinToolbar: false }).pinToolbar, false);
   assert.equal(saved.worshipTitle, '今天的歌名');
   assert.equal(saved.worshipTitleUrl, saved.worshipUrl);
@@ -4448,6 +4681,7 @@ test('bringing either app window forward raises its companion and preserves the 
     let focused = active;
     const makeWindow = (name) => ({
       isDestroyed: () => false, isFocused: () => focused === name,
+      isVisible: () => false,
       isMinimized: () => name !== active,
       restore: () => { calls.push([name, 'restore']); focused = name; },
       showInactive: () => calls.push([name, 'showInactive']),
@@ -4455,7 +4689,7 @@ test('bringing either app window forward raises its companion and preserves the 
       focus: () => { calls.push([name, 'focus']); focused = name; }
     });
     const mainWindow = makeWindow('cover'), hostWindow = makeWindow('host');
-    const { raiseWindowPair } = loadFunctions(mainSource, ['raiseWindowPair'], { mainWindow, hostWindow, raisingWindowPair: false });
+    const { raiseWindowPair } = loadFunctions(mainSource, ['raiseWindowPair'], { mainWindow, hostWindow, raisingWindowPair: false, process:{platform:'win32'} });
     raiseWindowPair(active === 'cover' ? mainWindow : hostWindow);
     assert.equal(focused, active);
     assert.deepEqual(calls.map((call) => call[1]), ['restore', 'showInactive', 'moveTop', 'moveTop', 'focus']);
@@ -4464,6 +4698,40 @@ test('bringing either app window forward raises its companion and preserves the 
     calls.length = 0;
     raiseWindowPair(mainWindow);
     assert.deepEqual(calls, [], 'closed host must not be recreated');
+  }
+});
+
+test('automatic focus after minimize leaves the companion tucked away until a real cover click', () => {
+  const { EventEmitter } = require('node:events');
+  for (const platform of ['win32','darwin']) {
+    const mainWindow = new EventEmitter(), hostWindow = new EventEmitter();
+    const pending = [];
+    let minimized = true, focusable = true, target = mainWindow, moved = 0;
+    for (const window of [mainWindow,hostWindow]) Object.assign(window, {
+      webContents:new EventEmitter(),isDestroyed:()=>false,isFocused:()=>window===target,
+      isMinimized:()=>window===hostWindow && minimized,isVisible:()=>true,
+      isFocusable:()=>focusable, setFocusable:value=>{focusable=value},
+      restore(){ minimized=false; if (focusable) target=window; },
+      focus(){target=window},moveTop(){moved++}
+    });
+    const {attachCoordinatedWindowLayoutEvents} = loadFunctions(mainSource,
+      ['raiseWindowPair','attachCoordinatedWindowLayoutEvents'], {
+        mainWindow,hostWindow,raisingWindowPair:false,dismissedCompanion:null,performance,
+        process:{platform},setImmediate:callback=>pending.push(callback),scheduleCoordinatedWindowLayout(){}
+      });
+    attachCoordinatedWindowLayoutEvents(mainWindow,'cover');
+    attachCoordinatedWindowLayoutEvents(hostWindow,'host');
+    hostWindow.emit('minimize');mainWindow.emit('focus');mainWindow.emit('resize');
+    const mouse=(type,button)=>mainWindow.webContents.emit('before-mouse-event',{}, {type,button});
+    mouse('mouseMove','left');mouse('mouseDown','right');
+    assert.ok(minimized);assert.equal(moved,0);
+    mouse('mouseDown','left');
+    assert.equal(minimized,false);assert.equal(target,mainWindow);assert.equal(moved,2);
+    if(platform==='darwin')assert.equal(focusable,false);
+    target=null;
+    for(const callback of pending)callback();
+    assert.equal(focusable,true);assert.equal(target,null,'no delayed refocus in the background');
+    mouse('mouseDown','left');assert.equal(moved,2);
   }
 });
 

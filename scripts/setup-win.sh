@@ -89,6 +89,12 @@ verify_sha256 "$TMP_DIR/FFMPEG-LICENSE.txt" "8ceb4b9ee5adedde47b31e975c1d90c73ad
 "$TMP_DIR/ffmpeg.exe" -version >/dev/null 2>&1
 "$TMP_DIR/ffprobe.exe" -version >/dev/null 2>&1
 
+# Build the position-only Zoom panel helper with the system .NET Framework compiler.
+compiler="$(cygpath -u "$WINDIR")/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+"$compiler" -nologo -optimize+ -out:"$(cygpath -w "$TMP_DIR/zoom-windows.exe")" native/windows/ZoomWindows.cs
+printf '\n' | "$TMP_DIR/zoom-windows.exe" >/dev/null
+cp -f "$TMP_DIR/zoom-windows.exe" "$DEST/zoom-windows.exe"
+
 cp -f "$TMP_DIR/yt-dlp.exe" "$DEST/yt-dlp.exe"
 cp -f "$TMP_DIR/deno/deno.exe" "$DEST/deno.exe"
 cp -f "$TMP_DIR/ffmpeg.exe" "$DEST/ffmpeg.exe"
