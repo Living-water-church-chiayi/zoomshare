@@ -170,6 +170,46 @@ async function run() {
   assert.ok(Math.abs(initial.hostScale - expectedHostScale(initial)) < 0.01, 'baseline host scale must follow the actual viewport size');
   assert.ok(initial.bodyScrollWidth <= initial.bodyClientWidth, 'host console overflows horizontally');
 
+  const sharingStates = await evaluate(`(() => {
+    const original = currentState;
+    const absent = { ...original.snapshot, participants:original.snapshot.participants.slice(0,3) };
+    const check = (patch = {}, sharer = '今日分享者') => {
+      renderState({...original, snapshot:absent, utmostSharing:{...original.utmostSharing, sharer}, ...patch});
+      return [$('todaySharingName').classList.contains('offline'), $('todaySharingNext').textContent];
+    };
+    const shared = original.roster.map(member => ({...member, aliases:[...member.aliases, '共用平板']}));
+    const values = [
+      check(), check({snapshot:original.snapshot}), check({stale:true}), check({connection:'offline'}),
+      check({snapshot:{...absent, status:'idle'}}), check({}, '未登記'), check({}, '王小明、今日分享者'),
+      check({snapshot:{...absent, participants:[{displayName:'Amy 王'}]}}, '王小明'),
+      check({roster:shared, snapshot:{...absent, participants:[{displayName:'共用平板'}]}}),
+      check({snapshot:{...absent, participants:[]}}, '王小明、來賓'),
+      check({utmostSharing:{...original.utmostSharing, date:'2000-01-01'}})[0],
+      check({utmostSharing:{...original.utmostSharing, found:false}})[0]
+    ];
+    renderState(original);
+    return values;
+  })()`);
+  const plain = [false, ''];
+  assert.deepEqual(sharingStates, [[true, '不在線'], plain, plain, plain, plain, plain,
+    [false, '今日分享者不在線'], plain, plain, [false, '王小明不在線'], false, false]);
+  const moreStates = await evaluate(`(() => {
+    const more = $('hostMore'), panel = $('hostOptions');
+    const controls = ['hostTheme','hostSize','refreshButton','checkUpdate','connectionBadge'].map($);
+    const result = [panel.hidden, more.getAttribute('aria-expanded'), controls.every(el => panel.contains(el) && !el.offsetHeight)];
+    more.click();
+    renderState(currentState);
+    result.push(!panel.hidden, more.getAttribute('aria-expanded'), controls.every(el => el.offsetHeight > 0));
+    document.querySelector('.device-menu').open = true;
+    $('refreshButton').focus();
+    $('refreshButton').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+    result.push(panel.hidden, document.activeElement === more, !document.querySelector('.device-menu').open);
+    more.click(); more.click();
+    result.push(panel.hidden);
+    return result;
+  })()`);
+  assert.deepEqual(moreStates, [true, 'false', true, true, 'true', true, true, true, true, true]);
+
   window.webContents.send('devotional:changed', {
     dateKey: today, ok: true, label: '嚴肅會禱告手冊', title: '下冊第15天、下冊第16天',
     entries: [{ id: '下冊第15天' }, { id: '下冊第16天' }], body: '甲\n\n乙\n\n丙\n同段第二行\n\n丁\n\n戊'
@@ -405,7 +445,7 @@ async function run() {
     const original = currentState;
     const extra = Array.from({length:18}, (_, i) => ({...original.roster[0], name:'同工' + i, memberId:'demo' + i, aliases:[], order:100+i}));
     const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const list = $('scriptureEligibleList'), more = list.nextElementSibling;
+    const list = $('scriptureEligibleList'), more = $('moreCandidates');
     const initial = more.hidden;
     renderState({...original, roster:[...original.roster,...extra], snapshot:{...original.snapshot, participants:[...original.snapshot.participants,
       ...extra.map(r => ({sessionId:r.memberId, displayName:r.name}))]}});
@@ -549,7 +589,10 @@ async function run() {
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(await window.webContents.executeJavaScript(`document.getElementById('hostWorshipRemaining').textContent`), '0:20');
   assert.match(await window.webContents.executeJavaScript(`document.getElementById('hostWorshipLabel').textContent`), /已暫停/);
-  await window.webContents.executeJavaScript(`window.scrollTo(0, 300)`);
+  // Open the normally collapsed tools so this fixture still has real scrollable content.
+  await evaluate("$('hostMore').click(); document.querySelector('.roster-overview').open = true");
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await evaluate('window.scrollTo(0, 300)');
   await new Promise((resolve) => setTimeout(resolve, 80));
   const pinnedClock = await window.webContents.executeJavaScript(`(() => {
     const rect = document.querySelector('.host-clock-bar').getBoundingClientRect();
@@ -561,7 +604,7 @@ async function run() {
   window.webContents.send('host:worship-playback', { active: false });
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(await window.webContents.executeJavaScript(`getComputedStyle(document.getElementById('hostWorshipCountdown')).display`), 'none');
-  if (process.env.HOST_PREVIEW_SECTION !== 'clock') await window.webContents.executeJavaScript(`window.scrollTo(0, 0)`);
+  if (process.env.HOST_PREVIEW_SECTION !== 'clock') await evaluate("$('hostMore').click(); window.scrollTo(0, 0)");
 
   const removedMicrophoneControls = await window.webContents.executeJavaScript(`({
     panel: document.getElementById('microphoneMonitor'),
@@ -611,6 +654,7 @@ async function run() {
       await new Promise(resolve => setTimeout(resolve, 200));
     } else if (process.env.HOST_PREVIEW_SECTION === 'roster') {
       await window.webContents.executeJavaScript(`(() => {
+        if ($('hostOptions').hidden) $('hostMore').click();
         const roster = document.querySelector('.roster-overview');
         roster.open = true;
         roster.scrollIntoView({ block: 'start' });
@@ -679,6 +723,7 @@ async function run() {
   await preview('retry');
   assert.equal(await evaluateUpdate("document.body.scrollWidth <= innerWidth"),true);
   await evaluateUpdate("renderState({ ...currentState, configured:false })");
+  assert.ok(await evaluateUpdate("!$('hostOptions').contains($('updateTools')) && $('updateTools').offsetHeight > 0"));
   assert.equal(await evaluateUpdate("$('setupView').contains($('appUpdate')) && $('appUpdate').offsetHeight>0"),true);
   await evaluateUpdate("renderState({ ...currentState, configured:false, error:'讀取配對資料失敗：暫時無法確認配對，請連線後重試', retryPairing:true }); $('appUpdate').hidden=true; window.scrollTo(0,0)");
   assert.equal(await evaluateUpdate("$('pairForm').offsetHeight === 0 && $('retryPairing').offsetHeight > 0 && $('pairRecoveryMessage').textContent.includes('重試')"),true);

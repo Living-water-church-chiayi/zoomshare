@@ -43,7 +43,7 @@
         </header>
         <details class="all-online">
           <summary>
-            <span class="today-sharing"><span id="todaySharingTitle">今日分享</span>
+            <span class="today-sharing" role="status" aria-atomic="true"><span id="todaySharingTitle">今日分享</span>
               <strong id="todaySharingName">讀取中…</strong><small id="todaySharingNext"></small>
             </span>
             <span id="meetingLabel">Zoom 在線</span><strong id="allOnlineCount">0</strong>
@@ -95,7 +95,6 @@
         <div class="eligible-group">
           <h3><span>選擇同工<span class="candidate-count"></span></span><small id="scriptureTargetSummary" aria-live="polite"></small></h3>
           <div id="scriptureEligibleList" class="eligible-list"></div>
-          <button class="more-candidates" type="button" aria-controls="scriptureEligibleList" hidden></button>
         </div>
       </section>
 
@@ -107,37 +106,42 @@
         <div class="eligible-group">
           <h3><span>選擇同工<span class="candidate-count"></span></span><small id="utmostTargetSummary" aria-live="polite"></small></h3>
           <div id="utmostEligibleList" class="eligible-list"></div>
-          <button class="more-candidates" type="button" aria-controls="utmostEligibleList" hidden></button>
         </div>
       </section>
 
-      <div class="display-options host-tools">
-        <label>字級<select id="hostSize" name="hostSize"><option value="1">標準</option><option value="1.12">大</option><option value="1.24">特大</option></select></label>
-        <label>配色<select id="hostTheme" name="hostTheme">
-          <option value="pine">松柏綠</option><option value="ocean">海藍</option>
-          <option value="walnut">胡桃棕</option><option value="plum" selected>梅紫</option>
-        </select></label>
+      <div class="host-bottom">
+        <button id="moreCandidates" class="more-candidates" type="button" hidden></button>
+        <button id="hostMore" type="button" aria-expanded="false" aria-controls="hostOptions">更多</button>
       </div>
-      <details class="roster-overview">
-        <summary><span>服務名單</span><span id="connectionBadge" class="status-badge">連線中</span><strong id="rosterCount">0</strong></summary>
-        <div class="roster-tools">
-          <p>名單由 Google Sheet 管理；新增或修改後，主持台會自動同步。</p>
-          <button id="openRosterSheetButton" type="button">開啟 Google 名單</button>
+      <div id="hostOptions" hidden>
+        <div class="display-options host-tools">
+          <label>字級<select id="hostSize" name="hostSize"><option value="1">標準</option><option value="1.12">大</option><option value="1.24">特大</option></select></label>
+          <label>配色<select id="hostTheme" name="hostTheme">
+            <option value="pine">松柏綠</option><option value="ocean">海藍</option>
+            <option value="walnut">胡桃棕</option><option value="plum" selected>梅紫</option>
+          </select></label>
         </div>
-        <div id="rosterList" class="roster-list"></div>
-      </details>
-      <div id="rosterErrors" class="roster-errors hidden"></div>
-
-      <footer>
-        <button id="refreshButton" type="button">更新名單</button>
-        <details class="device-menu">
-          <summary>裝置設定</summary>
-          <div>
-            <p id="deviceDescription"></p>
-            <button id="unpairButton" type="button" class="danger">解除這台電腦的配對</button>
+        <details class="roster-overview">
+          <summary><span>服務名單</span><span id="connectionBadge" class="status-badge">連線中</span><strong id="rosterCount">0</strong></summary>
+          <div class="roster-tools">
+            <p>名單由 Google Sheet 管理；新增或修改後，主持台會自動同步。</p>
+            <button id="openRosterSheetButton" type="button">開啟 Google 名單</button>
           </div>
+          <div id="rosterList" class="roster-list"></div>
         </details>
-      </footer>
+
+        <footer>
+          <button id="refreshButton" type="button">更新名單</button>
+          <details class="device-menu">
+            <summary>裝置設定</summary>
+            <div>
+              <p id="deviceDescription"></p>
+              <button id="unpairButton" type="button" class="danger">解除這台電腦的配對</button>
+            </div>
+          </details>
+        </footer>
+      </div>
+      <div id="rosterErrors" class="roster-errors hidden"></div>
     </section>
     <div class="update-tools" id="updateTools" hidden>
       <span id="updateVersion"></span>

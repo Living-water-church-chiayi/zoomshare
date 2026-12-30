@@ -133,14 +133,17 @@ function readingStatsForSelection(state, today) {
   };
 }
 
+function sharingLabels(name) {
+  return String(name).split(/[、,，/／+＋&＆]|(?:\s*[及和]\s*)/).map(value => value.trim()).filter(Boolean);
+}
+
 function todaySharerMemberIds() {
   const sharing = currentState && currentState.utmostSharing;
   if (!sharing || sharing.date !== taipeiDateKey() || !sharing.found || !sharing.sharer) return new Set();
   const matcher = buildRosterMatcher(currentState.roster || []);
   const memberIds = new Set();
   for (const memberId of matchRosterMemberIds(matcher, sharing.sharer)) memberIds.add(String(memberId));
-  const labels = String(sharing.sharer).split(/[、,，/／+＋&＆]|(?:\s*[及和]\s*)/).map((value) => value.trim()).filter(Boolean);
-  for (const label of labels) {
+  for (const label of sharingLabels(sharing.sharer)) {
     for (const memberId of matchRosterMemberIds(matcher, label)) memberIds.add(String(memberId));
   }
   return memberIds;
@@ -223,23 +226,40 @@ function hydrateAssignments(state) {
   assignmentsHydrated = true;
 }
 
-function renderTodaySharing(state) {
+function renderTodaySharing(state, derived) {
   const sharing = state.utmostSharing || {};
   const today = taipeiDateKey();
+  let name = sharing.sharer;
+  let note = '';
+  let offline = false;
+  let missing = false;
   if (sharing.date !== today) {
-    $('todaySharingName').textContent = '排班資料尚未更新';
-    $('todaySharingNext').textContent = sharing.date ? `目前資料：${formatShortDate(sharing.date)}` : '';
-    return;
+    name = '排班資料尚未更新';
+    note = sharing.date ? `目前資料：${formatShortDate(sharing.date)}` : '';
+  } else if (!sharing.found || !name) {
+    name = sharing.error ? '排班表暫時讀取失敗' : '今天沒有排定分享者';
+    if (sharing.next?.date > today) note = `下一次：${formatShortDate(sharing.next.date)}・${sharing.next.sharer}`;
+  } else if (!state.stale && !sharing.error && state.connection === 'connected' && state.snapshot?.status === 'active') {
+    // Reuse the roster's Zoom aliases and shared accounts, regardless of reading eligibility.
+    const ids = [...todaySharerMemberIds()];
+    const online = new Set(derived.onlineMembers.map(member => String(member.memberId)));
+    const absent = ids.filter(id => !online.has(id));
+    missing = absent.length > 0;
+    // Do not mark a whole group absent if only some names could be matched.
+    const complete = ids.length >= sharingLabels(name).length || ids.some(id => {
+      const member = derived.membersById.get(id);
+      return [member.name, ...(member.aliases || [])].includes(name);
+    });
+    offline = missing && absent.length === ids.length && complete;
+    if (missing) note = offline ? '不在線' : absent.map(id => derived.membersById.get(id).name).join('、') + '不在線';
   }
-  if (sharing.found && sharing.sharer) {
-    $('todaySharingName').textContent = sharing.sharer;
-    $('todaySharingNext').textContent = '';
-    return;
-  }
-  $('todaySharingName').textContent = sharing.error ? '排班表暫時讀取失敗' : '今天沒有排定分享者';
-  $('todaySharingNext').textContent = sharing.next && sharing.next.date > today
-    ? `下一次：${formatShortDate(sharing.next.date)}・${sharing.next.sharer}`
-    : '';
+  const person = $('todaySharingName');
+  const hint = $('todaySharingNext');
+  person.classList.toggle('offline', offline);
+  hint.classList.toggle('offline', missing);
+  // Avoid re-announcing a steady status on every Zoom roster refresh.
+  if (person.textContent !== name) person.textContent = name;
+  if (hint.textContent !== note) hint.textContent = note;
 }
 
 function renderAssignmentCards(kind, segments, derived) {
@@ -494,6 +514,8 @@ function renderState(state) {
     if (state.configured) updateSlot.append($('appUpdate'));
     else updateSlot.prepend($('appUpdate'));
   }
+  const toolsSlot = state.configured ? $('hostOptions') : document.querySelector('main');
+  if ($('updateTools').parentNode !== toolsSlot) toolsSlot.append($('updateTools'));
   setHidden($('setupView'), state.configured);
   setHidden($('consoleView'), !state.configured);
   setHidden($('pairRecovery'), !state.error && !state.pairingPending);
@@ -540,7 +562,7 @@ function renderState(state) {
   const reference = scriptureReference(scriptureSource);
   $('scriptureRangeSummary').textContent = `${reference ? `${reference}・` : ''}${scriptureSegmentSummary(currentScriptureSegments)}`;
 
-  renderTodaySharing(state);
+  renderTodaySharing(state, derived);
   renderAssignmentCards('scripture', currentScriptureSegments, derived);
   renderAssignmentCards('utmost', currentUtmostSegments, derived);
   renderEligibleList('scripture', derived);

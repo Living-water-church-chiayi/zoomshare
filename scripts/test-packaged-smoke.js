@@ -236,6 +236,7 @@ async function run() {
     // unhiding the DOM lets a late paragraph/config render restore the setup view.
     await evaluate(hostPage, `refreshHostDailyData().catch(() => {})`);
     await evaluate(hostPage, `renderState({ ...currentState, configured: true });
+      document.getElementById('hostMore').click();
       document.getElementById('refreshButton').focus();`);
     const hostFocusBeforePaging = await evaluate(hostPage, `document.hasFocus()`);
     await evaluate(page, `globalThis.__hostArrowEvents = []; window.api.onHostReadingArrow((key) => globalThis.__hostArrowEvents.push(key));`);
