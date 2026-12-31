@@ -440,7 +440,7 @@ async function run() {
     ['reader','utmost','lay','staff'], '王小明 · 本週閱讀 0 次', pools.scripture]);
   assert.equal(pools.assignment, '王小明', 'legacy host settings must not clear a reading assignment');
   assert.ok(pools.scripture.includes('reader') && pools.scripture.includes('utmost'), 'legacy host settings must not exclude readers');
-  for (const [width,height,scale] of [[350,640,1],[320,560,1],[320,560,1.24],[460,560,1.24],[320,475,1],[320,420,1],[460,730,1]]) {
+  for (const [width,height,scale] of [[350,640,1],[320,560,1],[320,560,1.24],[460,560,1.24],[320,475,1],[320,420,1],[320,420,1.24],[460,730,1]]) {
     await resizeHost(width, height);
     const hint = await evaluate(`(async () => {
       const original = currentState;
