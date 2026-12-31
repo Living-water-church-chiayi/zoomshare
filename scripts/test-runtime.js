@@ -94,6 +94,9 @@ function loadFunctions(source, names, globals = {}) {
     DevotionalDate: { ...require('../src/devotional-date'), configure() {} },
     crypto,
     DownloadProgress: require('../src/download-progress').DownloadProgress,
+    HOST_MIN_HEIGHT: require('../src/zoom-panels').HOST_MIN_HEIGHT,
+    restoreHostHeight: require('../src/zoom-panels').restoreHostHeight,
+    hostHeightRestore: null,
     flowFooterHovered: false,
     activeWorshipRange: null,
     worshipPlaybackSettings: null,
@@ -861,7 +864,9 @@ test('sizes cover and host windows compactly on small high-DPI work areas', () =
   assert.equal(coverWindowPreferredWidth(compactArea), 720);
   assert.deepEqual(plain(coverWindowSizeForArea(compactArea)), { width: 720, height: 405 });
   assert.deepEqual(plain(coverWindowMinimumSize(compactArea)), { width: 480, height: 270 });
-  assert.deepEqual(plain(hostWindowSizeForArea(compactArea)), { width: 403, height: 475 });
+  assert.deepEqual(plain(hostWindowSizeForArea(compactArea)), { width: 403, height: 516 });
+  assert.equal(hostWindowSizeForArea({width:1100,height:650}).height, 600);
+  assert.equal(hostWindowSizeForArea({width:1100,height:800}).height, 704);
 
   const largeArea = { x: 0, y: 0, width: 1440, height: 900 };
   assert.equal(coverWindowPreferredWidth(largeArea), 1280);
@@ -893,7 +898,7 @@ test('coordinates cover and host windows without overlap on compact and large wo
 
   const compact = plain(dualWindowLayoutForArea({ x: 0, y: 0, width: 960, height: 540 }, 16 / 9));
   assert.deepEqual(compact.cover, { x: 12, y: 100, width: 604, height: 340 });
-  assert.deepEqual(compact.host, { x: 628, y: 12, width: 320, height: 475 });
+  assert.deepEqual(compact.host, { x: 628, y: 12, width: 320, height: 516 });
   assert.equal(rectsOverlap(compact.cover, compact.host), false);
 
   const large = plain(dualWindowLayoutForArea({ x: 0, y: 0, width: 1920, height: 1080 }, 16 / 9));
@@ -976,7 +981,7 @@ test('coordinated window layout preserves manual bounds unless overlap forces co
   ));
   assert.equal(rectsOverlap(compact.cover, compact.host), false);
   assert.deepEqual(compact.cover, { x: 12, y: 100, width: 604, height: 340 });
-  assert.deepEqual(compact.host, { x: 628, y: 12, width: 320, height: 475 });
+  assert.deepEqual(compact.host, { x: 628, y: 12, width: 320, height: 516 });
 });
 
 test('only settled Zoom panel changes trigger reflow, using logical display coordinates', () => {
@@ -1285,6 +1290,67 @@ test('Zoom adjustment keeps separate displays, restores after dismissal and resp
   zoomPanels.pop();
   applyCoordinatedWindowLayout();
   assert.equal(hostWindow.bounds.x,135);
+});
+
+test('automatic host compression remembers height across moves but yields to deliberate resizing', () => {
+  const {layoutAroundPanels, restoreHostHeight} = require('../src/zoom-panels');
+  const area = {x:0,y:0,width:1280,height:960};
+  const screen = {getDisplayMatching: () => ({id:1,workArea:area})};
+  const cover = {x:12,y:12,width:800,height:450};
+  const host = {x:884,y:15,width:360,height:760};
+  const [mainWindow,hostWindow] = [cover,host].map(bounds => ({
+    bounds, getBounds(){return this.bounds}, isDestroyed:()=>false,
+    setMinimumSize(){}, setAspectRatio(){}, setBounds(next){this.bounds = next}
+  }));
+  const zoomPanels = [];
+  const {applyCoordinatedWindowLayout:apply} = loadFunctions(mainSource, [
+    'applyCoordinatedWindowLayout','usableWindow','sameBounds','setBoundsIfChanged','moveWindowPair',
+    'stopPairMotion','coverWindowMinimumSize','fitAspectSize','insetWindowArea','clampSizeToArea',
+    'rectsOverlap','clampNumber','rectInsideArea','movementDistance','bestBoundsCandidate',
+    'movedBoundsAroundFixed','resizedHostBoundsAroundFixed','coordinatedWindowLayoutForState'
+  ], { mainWindow, hostWindow, screen, process:{platform:'darwin'}, layoutAroundPanels, restoreHostHeight,
+    zoomPanels, zoomAdjustment:null, hostHeightRestore:null, manualWindowDrag:null, applyingCoordinatedWindowLayout:false,
+    mainWindowAspectRatio:16/9, pairMotion:null, performance, clearTimeout,
+    systemPreferences:{getAnimationSettings:()=>({prefersReducedMotion:true})}
+  });
+  mainWindow.bounds = {...cover,x:240};
+  apply();
+  assert.ok(hostWindow.bounds.height < host.height);
+  const shortened = hostWindow.bounds;
+  assert.equal(shortened.height,474);
+  apply('host');
+  assert.deepEqual(plain(hostWindow.bounds), plain(shortened));
+  mainWindow.bounds = cover;
+  apply();
+  assert.deepEqual(plain(hostWindow.bounds),host);
+  assert.deepEqual(plain(mainWindow.bounds),cover);
+
+  for (const resize of [false,true]) {
+    zoomPanels.push({x:0,y:0,width:1280,height:260});
+    apply();
+    assert.ok(hostWindow.bounds.height < host.height);
+    hostWindow.bounds = {...hostWindow.bounds, x:875, ...(resize ? {height:630} : {})};
+    apply('host');
+    const projection = plain(mainWindow.bounds);
+    zoomPanels.length = 0;
+    apply();
+    assert.equal(hostWindow.bounds.height, resize ? 630 : 760);
+    assert.equal(hostWindow.bounds.x,875);
+    assert.deepEqual(plain(mainWindow.bounds),projection);
+  }
+});
+
+test('host grows only into clear vertical space and honors remaining obstacles', () => {
+  const {restoreHostHeight} = require('../src/zoom-panels');
+  const host = {x:950,y:300,width:320,height:400};
+  const area = {x:0,y:0,width:1280,height:900};
+  const desired = {height:760,y:20};
+  const cover = {x:0,y:20,width:900,height:510};
+  const top = {x:900,y:0,width:380,height:160};
+  const bottom = {x:1000,y:780,width:280,height:120};
+  assert.deepEqual(restoreHostHeight(host,cover,area,[top,bottom],desired),{...host,y:168,height:604});
+  assert.equal(restoreHostHeight(host,cover,area,[{...top,height:310}],desired),host);
+  assert.deepEqual(restoreHostHeight(host,cover,area,[],desired),{...host,...desired});
 });
 
 test('requests coordinated layout after manual drag ends when a host console is open', () => {
@@ -4814,6 +4880,15 @@ test('automatic focus after minimize leaves the companion tucked away until a re
     for(const callback of pending)callback();
     assert.equal(focusable,true);assert.equal(target,null,'no delayed refocus in the background');
     mouse('mouseDown','left');assert.equal(moved,2);
+    let restores = 0;
+    hostWindow.webContents.isFocused = () => restores > 0;
+    hostWindow.webContents.focus = () => { restores++; };
+    const pick = () => hostWindow.webContents.emit('before-mouse-event', {}, {type:'mouseDown',button:'left'});
+    pick();
+    assert.equal(restores, 0, 'no keyboard capture outside the host');
+    target = hostWindow;
+    pick(); pick();
+    assert.equal(restores, 1, 'restore the keyboard only when the active host lost web focus');
   }
 });
 

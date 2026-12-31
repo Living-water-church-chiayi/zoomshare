@@ -200,6 +200,8 @@ function setupCandidateList(kind) {
   const group = $(kind + 'Group');
   const more = $('moreCandidates');
   const count = group.querySelector('.candidate-count');
+  const grid = $(kind + 'Assignments');
+  let lastSlot, lastHeight;
   function below() {
     if (list.scrollHeight - list.clientHeight - list.scrollTop <= 1) return [];
     const bottom = list.getBoundingClientRect().bottom;
@@ -220,12 +222,28 @@ function setupCandidateList(kind) {
     // Use the list's normal position in the document, so scrolling down to
     // settings doesn't expand the list and push those controls out of reach.
     const top = list.getBoundingClientRect().top;
-    const available = innerHeight - (top + window.scrollY) - $('hostMore').offsetHeight - 12;
-    // Keep the last visible row whole, including names that wrap at larger sizes.
-    const limit = Math.max(112, available);
+    const budget = innerHeight - (top + window.scrollY) - $('hostMore').offsetHeight - 12 + grid.offsetHeight;
+    // Three columns, up to three complete rows. Measure wrapped names at the
+    // selected type size before dividing space between the two lists.
+    const bottoms = [...list.children].map(item => item.getBoundingClientRect().bottom - top + list.scrollTop + 3);
+    const minimum = Math.ceil(bottoms[Math.min(8, bottoms.length - 1)] || 0);
+    const cap = Math.max(36, Math.floor(budget - minimum));
+    const gridTop = grid.getBoundingClientRect().top;
+    const ends = [...grid.children].map(card => card.getBoundingClientRect().bottom - gridTop + grid.scrollTop);
+    const heightLimit = Math.ceil(ends.findLast(end => end <= cap) || cap);
+    grid.style.maxHeight = heightLimit + 'px';
+    const slot = grid.querySelector('.active');
+    if (slot && (slot.dataset.index !== lastSlot || heightLimit !== lastHeight)) {
+      const box = grid.getBoundingClientRect();
+      const rect = slot.getBoundingClientRect();
+      if (rect.bottom > box.bottom) grid.scrollTop += rect.bottom - box.bottom;
+      else if (rect.top < box.top) grid.scrollTop += rect.top - box.top;
+    }
+    lastSlot = slot?.dataset.index;
+    lastHeight = heightLimit;
+    const limit = Math.max(minimum, budget - grid.offsetHeight);
     let height = 0;
-    for (const item of list.children) {
-      const bottom = item.getBoundingClientRect().bottom - top + list.scrollTop + 3;
+    for (const bottom of bottoms) {
       if (bottom > limit) break;
       height = bottom;
     }
@@ -244,9 +262,11 @@ function setupCandidateList(kind) {
   list.addEventListener('scroll', updateHint, { passive: true });
   const observer = new ResizeObserver(fit);
   for (const node of document.querySelectorAll('.host-clock-bar, .host-actions, #notice, #pickHint')) observer.observe(node);
-  observer.observe(group.querySelector('.assignment-group'));
+  observer.observe(group.querySelector('.assignment-group h3'));
   observer.observe(group.querySelector('.eligible-group h3'));
-  new MutationObserver(fit).observe(list, { childList: true });
+  const changes = new MutationObserver(fit);
+  changes.observe(list, { childList: true });
+  changes.observe(grid, { childList: true });
   window.addEventListener('resize', fit);
 }
 

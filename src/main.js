@@ -21,7 +21,7 @@ const { manualReader } = require('./prayer-manual');
 const DevotionalDate = require('./devotional-date');
 const { DownloadProgress } = require('./download-progress');
 const { countdownState } = require('./worship-shared');
-const { watchZoomPanels, layoutAroundPanels } = require('./zoom-panels');
+const { HOST_MIN_HEIGHT, watchZoomPanels, layoutAroundPanels, restoreHostHeight } = require('./zoom-panels');
 
 // Keep the existing settings, cached media and host pairing across the display-name change.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
@@ -1904,7 +1904,7 @@ function coverWindowMinimumSize(area) {
 function hostWindowSizeForArea(area) {
   return {
     width: Math.min(area.width, Math.min(460, Math.max(320, Math.floor(area.width * 0.42)))),
-    height: Math.min(area.height, Math.min(760, Math.max(420, Math.floor(area.height * 0.88))))
+    height: Math.min(Math.max(1, area.height - 24), 760, Math.max(HOST_MIN_HEIGHT, Math.floor(area.height * 0.88)))
   };
 }
 
@@ -2526,6 +2526,7 @@ let applyingCoordinatedWindowLayout = false;
 let pairMotion = null;
 let zoomPanels = [];
 let zoomAdjustment = null;
+let hostHeightRestore = null;
 let stopZoomWatch = null;
 const HOST_PRESENCE_REFRESH_INTERVAL_MS = 60_000;
 const COORDINATED_WINDOW_LAYOUT_DEBOUNCE_MS = 120;
@@ -2579,7 +2580,7 @@ function moveWindowPair(layout, mainMinimum, animate) {
       cover.setAspectRatio(mainWindowAspectRatio);
       cover.setMinimumSize(Math.min(mainMinimum.width, layout.cover.width), Math.min(mainMinimum.height, layout.cover.height));
     }
-    if (usableWindow(host)) host.setMinimumSize(Math.min(320, layout.host.width), Math.min(420, layout.host.height));
+    if (usableWindow(host)) host.setMinimumSize(Math.min(320, layout.host.width), Math.min(HOST_MIN_HEIGHT, layout.host.height));
   };
   const settings = systemPreferences.getAnimationSettings();
   const smooth = animate && !settings.prefersReducedMotion && settings.shouldRenderRichAnimation !== false;
@@ -2626,13 +2627,26 @@ function applyCoordinatedWindowLayout(driver = 'cover', modeLayout = null) {
   const base = display.id === hostDisplay.id
     ? coordinatedWindowLayoutForState(area, preferred.cover, preferred.host, driver, mainWindowAspectRatio)
     : preferred;
-  const layout = layoutAroundPanels(base, display, hostDisplay, zoomPanels, mainWindowAspectRatio);
+  let layout = layoutAroundPanels(base, display, hostDisplay, zoomPanels, mainWindowAspectRatio);
+  // Moving a window invalidates a paired placement, but only an explicit
+  // change of host height should replace its remembered reading height.
+  const previous = hostHeightRestore;
+  const retain = previous && Math.abs(previous.applied.height - currentHost.height) <= (process.platform === 'win32' ? 1 : 0);
+  const desired = retain ? {
+    height: previous.height,
+    y: currentHost.y === previous.applied.y ? previous.y : currentHost.y
+  } : currentHost;
+  const host = restoreHostHeight(layout.host, layout.cover, hostDisplay.workArea, zoomPanels, desired);
+  const expanded = host !== layout.host;
+  const adjusted = layout !== base;
+  if (expanded) layout = { ...layout, host };
+  hostHeightRestore = host.height < desired.height ? { height: desired.height, y: desired.y, applied: host } : null;
   const wasAdjusted = Boolean(zoomAdjustment);
-  zoomAdjustment = layout === base ? null : {
+  zoomAdjustment = !adjusted ? null : {
     ...layout, preferred: base, aspect: mainWindowAspectRatio, area, hostArea: hostDisplay.workArea
   };
   if (sameBounds(currentCover, layout.cover) && sameBounds(currentHost, layout.host)) return;
-  const animate = Boolean(modeLayout || zoomAdjustment || wasAdjusted || pairMotion);
+  const animate = Boolean(expanded || modeLayout || zoomAdjustment || wasAdjusted || pairMotion);
   const mainMinimum = mainWindowAspectRatio < 1
     ? { width: 320, height: 560 }
     : coverWindowMinimumSize(area);
@@ -2706,8 +2720,11 @@ function attachCoordinatedWindowLayoutEvents(window, driver) {
   });
   // Clicking an already focused projection won't emit another focus event.
   // Keep the original click and the keyboard target on the projection.
-  if (driver === 'cover') window.webContents.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseDown' && mouse.button === 'left') raiseWindowPair(window);
+  window.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type !== 'mouseDown' || mouse.button !== 'left') return;
+    if (driver === 'cover') raiseWindowPair(window);
+    // Only a direct click in the active host may reclaim keyboard input.
+    else if (window.isFocused() && !window.webContents.isFocused()) window.webContents.focus();
   });
 }
 
@@ -2926,7 +2943,8 @@ function openHostWindow() {
     width,
     height,
     minWidth: Math.min(320, width),
-    minHeight: Math.min(420, height),
+    minHeight: Math.min(HOST_MIN_HEIGHT, height),
+    acceptFirstMouse: true,
     x: Math.max(workArea.x, workArea.x + workArea.width - width - 18),
     y: Math.max(workArea.y, workArea.y + 18),
     title: '主持台｜靈修班主持助手',
@@ -2970,6 +2988,7 @@ function openHostWindow() {
     stopZoomWatch = null;
     zoomPanels = [];
     zoomAdjustment = null;
+    hostHeightRestore = null;
     appUpdates.hostClosed();
     hostWindow = null;
     clearCoordinatedWindowLayoutTimer();

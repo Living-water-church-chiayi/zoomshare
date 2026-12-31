@@ -373,6 +373,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 #hostMore[aria-expanded=true]::after { transform: translateY(3px) rotate(225deg); }
 #hostOptions .update-tools { padding: 16px 0 5px; }
 @media (prefers-reduced-motion: no-preference) {
+  .candidate-button:active:enabled { transform: translateY(1px); }
   #hostMore::after { transition: transform 160ms ease-out; }
   #hostOptions:not([hidden]) { animation: reveal-options 150ms ease-out; }
 }
@@ -397,11 +398,29 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 #connectionBadge { flex: none; font-size: var(--note); padding: 3px 8px; }
 .roster-row small, .roster-row > span, .roster-tools p, .online-row small, .device-menu > summary { font-size: var(--note); }
 .roster-row strong, .online-row, .roster-overview summary, .roster-tools button, footer button { font-size: var(--body); }
+.service-group .assignment-grid {
+  overflow-y: auto; scroll-snap-type: y proximity;
+}
+.assignment-grid::-webkit-scrollbar { width: 6px; }
+.assignment-grid::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 3px; }
+.reading-card { scroll-snap-align: start; }
+.reading-card button:focus-visible { outline-offset: -2px; }
+@media (max-height: 620px) {
+  .service-choice, .host-tools.host-actions { margin-block: 3px; }
+  .service-choice button { min-height: 32px; }
+  .assignment-group h3 { margin-bottom: 4px; }
+  .service-group .eligible-group { margin-top: 2px; }
+  .service-group .eligible-group h3 { padding-block: 3px; margin-bottom: 2px; }
+  .assignment-grid { gap: 3px; }
+  .assignment-card.reading-card { padding-block: 2px; }
+  .reading-pick, .reading-card > .clear-assignment { min-height: 30px; }
+  .eligible-list:has(> :nth-child(7)) .candidate-button { padding-block: 2px; min-height: 44px; }
+}
 @media (max-height: 520px) {
-  .console-header { padding-block: 6px; }
-  .service-choice, .host-tools.host-actions { margin-block: 6px; }
-  .assignment-card { min-height: 60px; padding-block: 5px; }
-  .eligible-group { margin-top: 8px; }
+  .console-header { padding-block: 4px; }
+  .service-choice, .host-tools.host-actions { margin-block: 2px; }
+  .service-choice button, .host-tools button, .host-bottom button { min-height: 28px; padding-block: 2px; }
+  .service-group .eligible-group h3 { padding-block: 2px; }
   .host-worship-countdown { padding-block: 4px; margin-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

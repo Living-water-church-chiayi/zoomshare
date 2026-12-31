@@ -161,6 +161,9 @@ function watchZoomPanels(directory, screen, onChange, readProjection) {
   return stop;
 }
 
+// Keep three rows of candidates available on normal desktops. Automatic
+// avoidance may temporarily use a shorter slot on constrained displays.
+const HOST_MIN_HEIGHT = 600;
 const samePosition = (a,b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 const right = r => r.x + r.width;
 const bottom = r => r.y + r.height;
@@ -203,7 +206,7 @@ function placements(slots, target, aspect, anchor = false) {
       }
       // Alongside a gallery the remaining column can be too narrow for a
       // side-by-side pair. Try stacking, with the console above or below.
-      for (const h of aspect ? [height] : [height, 420, 350]) {
+      for (const h of aspect ? [height] : [height, HOST_MIN_HEIGHT, 420, 350]) {
         if (h > height) continue;
         for (const edge of [s.y, bottom(s) - h]) {
           if (edge !== y || h !== height) choices.push({ x, y: edge, width: w, height: h });
@@ -234,7 +237,7 @@ function layoutAroundPanels(layout, coverDisplay, hostDisplay, panels, aspect) {
     // Preserve projection size first, then console usability and proximity.
     const loss = (1 - c.width / cover.width) * 2 + (1 - h.height / host.height) + (1 - h.width / host.width) * 0.5;
     const distance = Math.hypot(c.x - cover.x, c.y - cover.y) + Math.hypot(h.x - host.x, h.y - host.y);
-    const compact = h.height < 420 || h.width < 320 || c.width < (aspect < 1 ? 300 : 426);
+    const compact = h.height < Math.min(HOST_MIN_HEIGHT, host.height) || h.width < 320 || c.width < (aspect < 1 ? 300 : 426);
     const cost = loss * 10000 + distance + (compact ? 5000 : 0) + (c.x > h.x && cover.x < host.x ? 100 : 0);
     if (cost < bestCost) { best = { cover: c, host: h }; bestCost = cost; }
   }
@@ -254,4 +257,25 @@ function layoutAroundPanels(layout, coverDisplay, hostDisplay, panels, aspect) {
   return best;
 }
 
-module.exports = { watchZoomPanels, settledPanels, layoutAroundPanels, windowsPanelParts };
+// Grow only along the host's vertical lane. Never displace the projection
+// or cross a remaining Zoom panel to reclaim height.
+function restoreHostHeight(host, cover, area, panels, preferred) {
+  if (host.height >= preferred.height) return host;
+  // Keep the normal desktop inset when it fits. A user-sized host may
+  // already extend into it, in which case retain all of that usable space.
+  let top = Math.max(area.y, Math.min(area.y + 12, preferred.y, host.y));
+  const end = area.y + area.height;
+  let bottom = Math.min(end, Math.max(end - 12, preferred.y + preferred.height, host.y + host.height));
+  for (const r of [cover, ...panels]) {
+    if (r.x + r.width <= host.x || r.x >= host.x + host.width) continue;
+    const gap = r === cover ? 12 : 8;
+    if (r.y + r.height <= host.y) top = Math.max(top, r.y + r.height + gap);
+    else if (r.y >= host.y + host.height) bottom = Math.min(bottom, r.y - gap);
+    else return host;
+  }
+  const height = Math.min(preferred.height, bottom - top);
+  if (height <= host.height) return host;
+  return { ...host, height, y: Math.max(top, Math.min(preferred.y, bottom - height)) };
+}
+
+module.exports = { HOST_MIN_HEIGHT, restoreHostHeight, watchZoomPanels, settledPanels, layoutAroundPanels, windowsPanelParts };

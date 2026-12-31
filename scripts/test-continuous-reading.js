@@ -238,8 +238,17 @@ async function run() {
   assert.ok(await host.js(`$('utmostEligibleList').firstElementChild.getBoundingClientRect().bottom < innerHeight`));
   await host.size(400,800);
   await host.js(`$('hostSize').value='1'; updateHostDisplayScale()`);
-  await part(2); await pick(2);
+  await part(2);
+  assert.ok(await host.js(`document.activeElement.matches('#utmostAssignments [data-index="1"] .reading-pick')`));
+  await pick(2);
   assert.deepEqual(await host.js('assignmentPayload().utmost'), ['u0','u2','u1']);
+  // Go both ways immediately after assignment sync, with no intervening click.
+  for (const [keyCode,page] of [['Left',1],['Right',2]]) {
+    assert.ok(await host.js(`document.activeElement.matches('#utmostEligibleList [data-member-id=u2]')`));
+    for (const type of ['keyDown','keyUp']) host.wc.sendInputEvent({type, keyCode});
+    await host.until(`projection.page === ${page}`);
+    assert.equal(await screen.js('flowPageIndex'), page - 1);
+  }
   assert.equal(await screen.js('flowPageIndex'), 1);
   assert.deepEqual(await labels(), ['第 2 段','第 3 段']);
   await host.click('#undoPick');

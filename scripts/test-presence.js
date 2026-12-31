@@ -125,7 +125,7 @@ test('closing and reopening the host immediately preserves edits across slow sav
     });
   }
   function clickReader(memberId) {
-    reopenHost("chooseCandidate({ target: { closest: () => ({ dataset: { kind: 'scripture', memberId } }) } });", memberId);
+    reopenHost("chooseCandidate({ target: { closest: () => ({ focus() {}, dataset: { kind: 'scripture', memberId } }) } });", memberId);
   }
   clickReader('first');
   assert.equal(writes.length, 1);

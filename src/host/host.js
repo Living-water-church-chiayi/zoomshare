@@ -265,6 +265,9 @@ function renderTodaySharing(state, derived) {
 function renderAssignmentCards(kind, segments, derived) {
   const { assignmentStats } = derived;
   const container = $(kind === 'scripture' ? 'scriptureAssignments' : 'utmostAssignments');
+  const focused = container.contains(document.activeElement) ? document.activeElement : null;
+  const focusedIndex = focused?.closest('.assignment-card')?.dataset.index;
+  const action = ['.clear-assignment', '.replace-reader'].find(selector => focused?.matches(selector));
   container.replaceChildren();
   const values = selected[kind];
   const joining = kind === 'utmost' && joinSelection;
@@ -354,6 +357,10 @@ function renderAssignmentCards(kind, segments, derived) {
       card.appendChild(clear);
     }
     container.appendChild(card);
+    if (card.dataset.index === focusedIndex) {
+      const control = action && card.querySelector(action);
+      (control || trigger).focus({ preventScroll: true });
+    }
   });
 }
 
@@ -420,7 +427,10 @@ function renderEligibleList(kind, derived) {
   const scrollTop = container.scrollTop;
   container.replaceChildren(...buttons);
   container.scrollTop = scrollTop;
-  if (focused) buttons.find(button => button.dataset.memberId === focused)?.focus({ preventScroll: true });
+  if (focused) {
+    const target = buttons.find(button => button.dataset.memberId === focused && !button.disabled);
+    (target || $(kind + 'Assignments').querySelector('.active .reading-pick'))?.focus({ preventScroll: true });
+  }
 }
 
 function renderAllOnline(derived) {
@@ -629,6 +639,9 @@ function chooseCandidate(event) {
     showNotice('今天已讀經文或負責分享的人，無法再安排朗讀。');
     return;
   }
+  // A pointer tap (including a forwarded replacement) need not focus a
+  // button on macOS. Keep the key target through the ensuing list reorder.
+  button.focus({ preventScroll: true });
   const existingIndex = values.indexOf(memberId);
   if (kind === 'scripture' && existingIndex >= 0 && existingIndex !== index) {
     activeSlots[kind] = existingIndex;
@@ -697,6 +710,7 @@ function activateAssignment(event) {
   activeSlots[kind] = index;
   if (projection?.step === kind && slotOnPage(projection, index)) readingSlot = index;
   renderState(currentState);
+  $(kind + 'Assignments').querySelector(`[data-index="${index}"] .reading-pick`)?.focus({ preventScroll: true });
   if (event.target.closest('.reading-pick')) $(kind + 'EligibleList').scrollIntoView({block:'nearest'});
 }
 

@@ -440,31 +440,50 @@ async function run() {
     ['reader','utmost','lay','staff'], '王小明 · 本週閱讀 0 次', pools.scripture]);
   assert.equal(pools.assignment, '王小明', 'legacy host settings must not clear a reading assignment');
   assert.ok(pools.scripture.includes('reader') && pools.scripture.includes('utmost'), 'legacy host settings must not exclude readers');
-  await resizeHost(350, 640);
-  const hint = await evaluate(`(async () => {
-    const original = currentState;
-    const extra = Array.from({length:18}, (_, i) => ({...original.roster[0], name:'同工' + i, memberId:'demo' + i, aliases:[], order:100+i}));
-    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const list = $('scriptureEligibleList'), more = $('moreCandidates');
-    const initial = more.hidden;
-    renderState({...original, roster:[...original.roster,...extra], snapshot:{...original.snapshot, participants:[...original.snapshot.participants,
-      ...extra.map(r => ({sessionId:r.memberId, displayName:r.name}))]}});
-    window.scrollTo(0,0);
-    await frame();
-    const bottom = list.getBoundingClientRect().bottom;
-    const shown = [...list.children].filter(el => el.getBoundingClientRect().bottom <= bottom + 1).length;
-    const result = [initial, list.children.length, shown, more.textContent, more.getBoundingClientRect().bottom <= innerHeight && !more.hidden];
-    more.click();
-    result.push(list.scrollTop > 0);
-    list.scrollTop = list.scrollHeight;
-    await frame();
-    result.push(more.hidden);
-    renderState(original);
-    await frame();
-    return result;
-  })()`);
-  assert.ok(hint[2] >= 6, `Not enough visible candidates with four assignments: ${hint}`);
-  assert.deepEqual(hint, [true, 22, hint[2], `下方還有 ${22 - hint[2]} 位`, true, true, true]);
+  for (const [width,height,scale] of [[350,640,1],[320,560,1],[320,560,1.24],[460,560,1.24],[320,475,1],[320,420,1],[460,730,1]]) {
+    await resizeHost(width, height);
+    const hint = await evaluate(`(async () => {
+      const original = currentState;
+      $('hostSize').value = '${scale}';
+      updateHostDisplayScale();
+      const extra = Array.from({length:18}, (_, i) => ({...original.roster[0], name:'同工' + i, memberId:'demo' + i, aliases:[], order:100+i}));
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const list = $('scriptureEligibleList'), more = $('moreCandidates');
+      const initial = more.hidden;
+      const schedule = {...original.schedule, row:{...original.schedule.row, endCh:2, endV:12}};
+      renderState({...original, schedule, roster:[...original.roster,...extra], snapshot:{...original.snapshot, participants:[...original.snapshot.participants,
+        ...extra.map(r => ({sessionId:r.memberId, displayName:r.name}))]}});
+      window.scrollTo(0,0);
+      await frame();
+      const {top, bottom} = list.getBoundingClientRect();
+      const shown = [...list.children].filter(el => {
+        const box = el.getBoundingClientRect();
+        return box.top >= Math.max(0, top) - 1 && box.bottom <= Math.min(bottom, innerHeight) + 1;
+      }).length;
+      const result = [initial, list.children.length, shown, more.textContent, more.getBoundingClientRect().bottom <= innerHeight && !more.hidden];
+      more.click();
+      result.push(list.scrollTop > 0);
+      list.scrollTop = list.scrollHeight;
+      await frame();
+      result.push(more.hidden);
+      list.scrollTop = 0;
+      const grid = $('scriptureAssignments');
+      const previous = activeSlots.scripture;
+      grid.lastElementChild.querySelector('.reading-pick').click();
+      await frame();
+      const active = grid.querySelector('.active').getBoundingClientRect();
+      const box = grid.getBoundingClientRect();
+      result.push(grid.children.length, active.top >= box.top - 1 && active.bottom <= box.bottom + 1);
+      activeSlots.scripture = previous;
+      $('hostSize').value = '1';
+      updateHostDisplayScale();
+      renderState(original);
+      await frame();
+      return result;
+    })()`);
+    assert.ok(hint[2] >= 9, `Three rows at ${width}x${height} with ${scale} font: ${hint}`);
+    assert.deepEqual(hint, [true, 22, hint[2], `下方還有 ${22 - hint[2]} 位`, true, true, true, 4, true], `${width}x${height}, font ${scale}`);
+  }
   await resizeHost(340, 460);
   assert.equal(await window.webContents.executeJavaScript(`document.getElementById('todayHost')`), null);
   assert.match(pools.clock, /\d{2}:\d{2}:\d{2}/);
@@ -474,6 +493,12 @@ async function run() {
     date: today, step: 'scripture', locked: today, page: 1, pages: 2, readers: [1,2], paragraphs: [],
     video: '已備妥', scripture: '約翰一書 1:1–2:6', material: '竭誠獻上', stale: [], warnings: []
   };
+  assert.ok(await evaluate(`(() => {
+    const selector = '#scriptureAssignments [data-index="0"] .reading-pick';
+    document.querySelector(selector).focus({preventScroll:true});
+    renderState(currentState);
+    return document.activeElement.matches(selector);
+  })()`), 'roster refresh should preserve the reading button focus');
   await evaluate(`$('scriptureEligibleList').firstChild.focus({preventScroll:true})`);
   window.webContents.send('stage:state', { ...stage, readers: [1], nextReader: 1 });
   await new Promise(resolve => setTimeout(resolve, 80));
