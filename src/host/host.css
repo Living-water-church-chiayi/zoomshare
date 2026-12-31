@@ -423,4 +423,13 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
   .service-group .eligible-group h3 { padding-block: 2px; }
   .host-worship-countdown { padding-block: 4px; margin-block: 4px; }
 }
+/* Short Zoom slots can also have a persistent system scrollbar. Leave
+   room for a wrapped label without shrinking names or hiding reading counts. */
+@media (max-height: 460px) {
+  .host-clock-bar .all-online > summary { min-height: 30px; padding-block: 2px; }
+  .service-group .eligible-list { row-gap: 3px; }
+  .eligible-list:has(> :nth-child(7)) .candidate-button {
+    padding-block: 1px; min-height: 38px; line-height: 1.15;
+  }
+}
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -444,6 +444,9 @@ async function run() {
     await resizeHost(width, height);
     const hint = await evaluate(`(async () => {
       const original = currentState;
+      // Also exercise the constrained space on systems with non-overlay scrollbars.
+      const root = document.documentElement;
+      if (innerHeight === 420) root.style.scrollbarGutter = 'stable';
       $('hostSize').value = '${scale}';
       updateHostDisplayScale();
       const extra = Array.from({length:18}, (_, i) => ({...original.roster[0], name:'同工' + i, memberId:'demo' + i, aliases:[], order:100+i}));
@@ -475,6 +478,7 @@ async function run() {
       const box = grid.getBoundingClientRect();
       result.push(grid.children.length, active.top >= box.top - 1 && active.bottom <= box.bottom + 1);
       activeSlots.scripture = previous;
+      root.style.removeProperty('scrollbar-gutter');
       $('hostSize').value = '1';
       updateHostDisplayScale();
       renderState(original);
