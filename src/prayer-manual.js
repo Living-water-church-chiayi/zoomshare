@@ -98,6 +98,45 @@ async function extractUpper(bytes) {
   }
 }
 
+// Sheets CSV retains the words, not the typeface. Match the edition's Kai
+// passages in reading order, ignoring line breaks and typesetting spaces.
+// The index contains only a lookup prefix, length and digest per passage.
+function lowerScripture(id, text) {
+  const index = require('./lower-scripture.json');
+  if (!Object.hasOwn(index, id)) return undefined;
+
+  const compact = text.replace(/\s/g, '');
+  const positions = [];
+  for (let i = 0; i < text.length; i++) {
+    if (!/\s/.test(text[i])) positions.push(i);
+  }
+  const matches = [];
+  let cursor = 0;
+  for (const [prefix, length, digest] of index[id]) {
+    for (let start = compact.indexOf(prefix, cursor); start !== -1; start = compact.indexOf(prefix, start + 1)) {
+      const passage = compact.slice(start, start + length);
+      if (crypto.createHash('sha256').update(passage).digest('base64') !== digest) continue;
+      cursor = start + length;
+      matches.push([positions[start], positions[cursor - 1] + 1]);
+      break;
+    }
+  }
+
+  // Keep the renderer's paragraph-local UTF-16 offsets, even if a Sheet
+  // editor has added a paragraph break in the middle of a quotation.
+  let offset = 0;
+  return text.split('\n\n').map(paragraph => {
+    const ranges = [];
+    for (const [start, end] of matches) {
+      const from = Math.max(0, start - offset);
+      const to = Math.min(paragraph.length, end - offset);
+      if (from < to) ranges.push([from, to]);
+    }
+    offset += paragraph.length + 2;
+    return ranges;
+  });
+}
+
 function manualReader(directory, download) {
   let loading;
   async function readBook() {
@@ -126,7 +165,7 @@ function manualReader(directory, download) {
     const text = original?.text || String(body || '').split(/\n+/).map(t => t.trim()).filter(Boolean).join('\n\n');
     if (!text) throw new Error(id + ' 尚未錄入，請補上手冊內容');
     return { id, title: heading || original?.title || id, verse: reference || original?.verse, body: text,
-      sections: [{ name: '正文', text, scripture: original?.scripture }] };
+      sections: [{ name: '正文', text, scripture: original?.scripture ?? lowerScripture(id, text) }] };
   };
 }
-module.exports = { manualReader, extractUpper };
+module.exports = { manualReader, extractUpper, linesOf };

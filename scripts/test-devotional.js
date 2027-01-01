@@ -195,6 +195,36 @@ test('an enabled day uses only that row, including the holiday note between volu
   assert.deepEqual(chooseReading(plan, '2027-02-24'), { label:'竭誠獻上' });
 });
 
+test('lower manual Kai follows the source quotations while keeping Sheet text and UTF-16 offsets', async () => {
+  const read = manualReader();
+  const body = '🌿「要逃避淫行」、「遠避淫行」';
+  const weekly = await read(['下冊第6週', '', '', body]);
+  assert.equal(weekly.body, body);
+  assert.deepEqual(weekly.sections[0].scripture, [[[2,9], [10,16]]]);
+
+  const daily = await read(['下冊第21天', '', '', '引言「誰能登\n耶和華 的山？」說明']);
+  assert.equal(daily.body, '引言「誰能登\n\n耶和華 的山？」說明');
+  assert.deepEqual(daily.sections[0].scripture, [[[2,6]], [[0,8]]]);
+
+  const edited = await read(['下冊第6週', '', '', '「要逃避試探」、「遠避淫行」']);
+  assert.deepEqual(edited.sections[0].scripture, [[[8,14]]]);
+  for (const id of ['上冊第6週', '自訂讀本']) {
+    assert.equal((await read([id, '', '', body])).sections[0].scripture, undefined);
+  }
+});
+
+test('lower manual index covers all weeks and days including the spare day', () => {
+  const index = require('../src/lower-scripture.json');
+  for (const [unit, count] of [['週', 9], ['天', 21]]) {
+    for (let n = 1; n <= count; n++) {
+      const id = '下冊第' + n + unit;
+      assert.ok(Array.isArray(index[id]), id);
+      assert.equal(index[id].length > 0, id !== '下冊第8週', id);
+    }
+  }
+  assert.equal(Object.values(index).flat().length, 101);
+});
+
 test('the same app session picks up new lower volume text on refresh without a PDF or restart', async () => {
   const friday = new Date('2027-02-05T00:30:00Z');
   const plan = [header.join(','), fallback.join(','), '2027-02-05,嚴肅會,下冊第1週,,TRUE'].join('\n');
